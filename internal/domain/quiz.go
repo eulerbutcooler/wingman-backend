@@ -29,6 +29,7 @@ type Quiz struct {
 	LessonID      *uuid.UUID `json:"lesson_id"`
 	Difficulty    Difficulty `json:"difficulty"`
 	Status        QuizStatus `json:"status"`
+	IsCurrent     bool       `json:"is_current"`
 	QuestionCount int        `json:"question_count"`
 	LastScore     *float64   `json:"last_score,omitempty"`
 	IsAttempted   bool       `json:"is_attempted"`
@@ -83,13 +84,14 @@ type LessonTopic struct {
 }
 
 type Attempt struct {
-	ID        uuid.UUID  `json:"id"`
-	QuizID    uuid.UUID  `json:"quiz_id"`
-	UserID    uuid.UUID  `json:"user_id"`
-	Score     float64    `json:"score"`
-	Total     int        `json:"total"`
-	StartedAt time.Time  `json:"started_at"`
-	EndedAt   *time.Time `json:"ended_at,omitempty"`
+	ID          uuid.UUID   `json:"id"`
+	QuizID      uuid.UUID   `json:"quiz_id"`
+	UserID      uuid.UUID   `json:"user_id"`
+	Score       float64     `json:"score"`
+	Total       int         `json:"total"`
+	QuestionIDs []uuid.UUID `json:"question_ids,omitempty"`
+	StartedAt   time.Time   `json:"started_at"`
+	EndedAt     *time.Time  `json:"ended_at,omitempty"`
 }
 
 type Answer struct {

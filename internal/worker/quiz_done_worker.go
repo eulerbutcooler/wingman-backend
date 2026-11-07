@@ -17,6 +17,7 @@ import (
 type QuizDoneWorkerDeps struct {
 	Quizzes port.QuizRepository
 	Lessons port.LessonRepository
+	Courses port.CourseRepository
 	Queue   port.MessageQueue
 	Cache   port.Cache
 }
@@ -89,23 +90,43 @@ func handleQuizDone(ctx context.Context, msg jetstream.Msg, deps QuizDoneWorkerD
 		msg.Ack()
 		return nil
 	}
-
-	// Idempotency: if the same quiz completion is redelivered after it was
-	// already applied, do not save topics/questions again.
-	if payload.QuizID != "" {
-		if quizID, parseErr := uuid.Parse(payload.QuizID); parseErr == nil {
-			if existing, getErr := deps.Quizzes.GetQuizByID(ctx, quizID); getErr == nil &&
-				existing.Status == domain.QuizReady {
-				log.Info("quiz_done already ready, skipping", zap.String("quiz_id", payload.QuizID))
-				return nil
-			}
-		}
+	if payload.QuizID == "" {
+		log.Warn("quiz_done missing quiz_id, dropping", zap.String("course_id", payload.CourseID))
+		msg.Ack()
+		return nil
 	}
 
-	difficulty := domain.Difficulty(payload.Difficulty)
+	quizID, err := uuid.Parse(payload.QuizID)
+	if err != nil {
+		log.Warn("quiz_done bad quiz_id, dropping", zap.String("quiz_id", payload.QuizID))
+		msg.Ack()
+		return nil
+	}
 
-	var quiz *domain.Quiz
-	var getErr error
+	quiz, err := deps.Quizzes.GetQuizByID(ctx, quizID)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			log.Warn("quiz_done quiz not found, dropping", zap.String("quiz_id", payload.QuizID))
+			msg.Ack()
+			return nil
+		}
+		return fmt.Errorf("get quiz: %w", err)
+	}
+	if quiz.CourseID != courseID {
+		log.Warn("quiz_done course mismatch, dropping",
+			zap.String("quiz_id", payload.QuizID),
+			zap.String("payload_course_id", payload.CourseID),
+			zap.String("quiz_course_id", quiz.CourseID.String()),
+		)
+		msg.Ack()
+		return nil
+	}
+	if !quiz.IsCurrent {
+		log.Info("quiz_done old generation ignored", zap.String("quiz_id", payload.QuizID))
+		msg.Ack()
+		return nil
+	}
+
 	if payload.Type == "lesson" {
 		lessonID, err := uuid.Parse(payload.LessonID)
 		if err != nil {
@@ -113,72 +134,26 @@ func handleQuizDone(ctx context.Context, msg jetstream.Msg, deps QuizDoneWorkerD
 			msg.Ack()
 			return nil
 		}
-
-		if len(payload.Keywords) > 0 {
-			b, err := json.Marshal(payload.Keywords)
-			if err != nil {
-				log.Error("failed to marshal keywords", zap.Error(err))
-			} else {
-				if err := deps.Lessons.UpdateKeywords(ctx, lessonID, b); err != nil {
-					log.Error("failed to save keywords to lesson", zap.Error(err))
-				}
-			}
-		}
-
-		if len(payload.Topics) > 0 {
-			lessonTopics := make([]domain.LessonTopic, len(payload.Topics))
-			for i, rt := range payload.Topics {
-				lessonTopics[i] = domain.LessonTopic{
-					LessonID:   lessonID,
-					Title:      rt.Title,
-					OrderIndex: i,
-					Slides:     rt.Slides,
-				}
-			}
-			if err := deps.Lessons.CreateTopics(ctx, lessonID, lessonTopics); err != nil {
-				log.Error("failed to save lesson topics", zap.Error(err))
-			} else {
-				log.Info("saved lesson topics", zap.String("lesson_id", lessonID.String()), zap.Int("topics", len(lessonTopics)))
-			}
-		}
-
-		quiz, getErr = deps.Quizzes.GetQuizByLessonAndDifficulty(ctx, lessonID, difficulty)
-	} else {
-		quiz, getErr = deps.Quizzes.GetQuizByCourseAndDifficulty(ctx, courseID, difficulty)
-	}
-
-	if getErr != nil {
-		if errors.Is(getErr, domain.ErrNotFound) {
-			log.Warn("quiz_done quiz not found, dropping",
-				zap.String("course_id", payload.CourseID),
-				zap.String("type", payload.Type),
-			)
+		if quiz.LessonID == nil || *quiz.LessonID != lessonID {
+			log.Warn("quiz_done lesson mismatch, dropping", zap.String("quiz_id", payload.QuizID))
 			msg.Ack()
 			return nil
 		}
-		return fmt.Errorf("get quiz: %w", getErr)
+	} else if quiz.LessonID != nil {
+		log.Warn("quiz_done course quiz has lesson_id, dropping", zap.String("quiz_id", payload.QuizID))
+		msg.Ack()
+		return nil
+	}
+
+	if quiz.Status == domain.QuizReady {
+		log.Info("quiz_done already ready, ensuring course saga", zap.String("quiz_id", payload.QuizID))
+		return ensureCourseQuizzesAndPublish(ctx, courseID, payload.Type, deps, log)
 	}
 
 	if payload.Status != "success" {
-		// A late failure notification must not overwrite a quiz that already
-		// completed successfully (e.g. publish timeout after a good run).
-		if quiz.Status == domain.QuizReady {
-			log.Info(
-				"quiz_done late failure ignored, quiz already ready",
-				zap.String("quiz_id", quiz.ID.String()),
-			)
-			return nil
-		}
 		log.Info("quiz_done failed", zap.String("course_id", payload.CourseID), zap.String("type", payload.Type))
-		if deps.Cache != nil {
-			_ = deps.Cache.Delete(ctx, "quizzes:course:"+courseID.String())
-			_ = deps.Cache.Delete(ctx, "quiz:"+quiz.ID.String())
-		}
+		clearQuizCaches(ctx, deps, courseID, quiz.ID)
 		return deps.Quizzes.UpdateQuizStatus(ctx, quiz.ID, domain.QuizFailed)
-	}
-
-	if err := deps.Quizzes.DeleteQuestionsByQuiz(ctx, quiz.ID); err != nil {
-		return fmt.Errorf("delete old questions: %w", err)
 	}
 
 	questions := make([]domain.Question, len(payload.Questions))
@@ -203,82 +178,133 @@ func handleQuizDone(ctx context.Context, msg jetstream.Msg, deps QuizDoneWorkerD
 		}
 	}
 
-	if err := deps.Quizzes.CreateQuestions(ctx, questions); err != nil {
-		return fmt.Errorf("insert questions: %w", err)
+	// Replace questions atomically. A crash cannot leave a ready quiz with a
+	// half-inserted question bank.
+	if err := deps.Quizzes.ReplaceQuestions(ctx, quiz.ID, questions); err != nil {
+		return fmt.Errorf("replace questions: %w", err)
 	}
 
+	if payload.Type == "lesson" && len(payload.Keywords) > 0 {
+		b, err := json.Marshal(payload.Keywords)
+		if err != nil {
+			return fmt.Errorf("marshal keywords: %w", err)
+		}
+		if err := deps.Lessons.UpdateKeywords(ctx, *quiz.LessonID, b); err != nil {
+			return fmt.Errorf("save keywords: %w", err)
+		}
+	}
+
+	if payload.Type == "lesson" && len(payload.Topics) > 0 {
+		lessonTopics := make([]domain.LessonTopic, len(payload.Topics))
+		for i, rt := range payload.Topics {
+			lessonTopics[i] = domain.LessonTopic{
+				LessonID:   *quiz.LessonID,
+				Title:      rt.Title,
+				OrderIndex: i,
+				Slides:     rt.Slides,
+			}
+		}
+		if err := deps.Lessons.CreateTopics(ctx, *quiz.LessonID, lessonTopics); err != nil {
+			return fmt.Errorf("save lesson topics: %w", err)
+		}
+	}
+
+	if err := deps.Quizzes.UpdateQuizStatus(ctx, quiz.ID, domain.QuizReady); err != nil {
+		return fmt.Errorf("update quiz status: %w", err)
+	}
+
+	clearQuizCaches(ctx, deps, courseID, quiz.ID)
 	log.Info("quiz_done success",
 		zap.String("course_id", payload.CourseID),
 		zap.String("type", payload.Type),
 		zap.Int("questions", len(questions)),
 	)
 
-	if err := deps.Quizzes.UpdateQuizStatus(ctx, quiz.ID, domain.QuizReady); err != nil {
-		return fmt.Errorf("update quiz status: %w", err)
+	return ensureCourseQuizzesAndPublish(ctx, courseID, payload.Type, deps, log)
+}
+
+func clearQuizCaches(ctx context.Context, deps QuizDoneWorkerDeps, courseID, quizID uuid.UUID) {
+	if deps.Cache == nil {
+		return
+	}
+	_ = deps.Cache.Delete(ctx, "quizzes:course:"+courseID.String())
+	_ = deps.Cache.Delete(ctx, "quiz:"+quizID.String())
+}
+
+func ensureCourseQuizzesAndPublish(
+	ctx context.Context,
+	courseID uuid.UUID,
+	quizType string,
+	deps QuizDoneWorkerDeps,
+	log *zap.Logger,
+) error {
+	if quizType != "lesson" {
+		return nil
+	}
+
+	allQuizzes, err := deps.Quizzes.ListQuizzesByCourse(ctx, courseID)
+	if err != nil {
+		return fmt.Errorf("list quizzes to check saga: %w", err)
+	}
+
+	allReady := true
+	hasLessons := false
+	hasMediumCourseQuiz := false
+	hasHardCourseQuiz := false
+	for _, q := range allQuizzes {
+		if q.LessonID != nil {
+			hasLessons = true
+			if q.Status != domain.QuizReady {
+				allReady = false
+			}
+			continue
+		}
+		if q.Difficulty == domain.DifficultyMedium {
+			hasMediumCourseQuiz = true
+		}
+		if q.Difficulty == domain.DifficultyHard {
+			hasHardCourseQuiz = true
+		}
+	}
+	if !hasLessons || !allReady {
+		return nil
+	}
+
+	if !hasMediumCourseQuiz {
+		q := &domain.Quiz{
+			CourseID:   courseID,
+			Difficulty: domain.DifficultyMedium,
+			Status:     domain.QuizReady,
+			IsCurrent:  true,
+		}
+		if err := deps.Quizzes.CreateQuiz(ctx, q); err != nil {
+			return fmt.Errorf("create medium course quiz: %w", err)
+		}
+	}
+	if !hasHardCourseQuiz {
+		q := &domain.Quiz{
+			CourseID:   courseID,
+			Difficulty: domain.DifficultyHard,
+			Status:     domain.QuizReady,
+			IsCurrent:  true,
+		}
+		if err := deps.Quizzes.CreateQuiz(ctx, q); err != nil {
+			return fmt.Errorf("create hard course quiz: %w", err)
+		}
+	}
+
+	if err := deps.Courses.PublishIfPending(ctx, courseID); err != nil {
+		return fmt.Errorf("publish pending course: %w", err)
 	}
 
 	if deps.Cache != nil {
-		_ = deps.Cache.Delete(ctx, "quizzes:course:"+courseID.String())
-		_ = deps.Cache.Delete(ctx, "quiz:"+quiz.ID.String())
-	}
-
-	if payload.Type == "lesson" {
-		// Saga Trigger: Check if all lesson quizzes for this course are ready.
-		allQuizzes, err := deps.Quizzes.ListQuizzesByCourse(ctx, courseID)
-		if err != nil {
-			return fmt.Errorf("list quizzes to check saga: %w", err)
-		}
-
-		allReady := true
-		hasLessons := false
-		hasCourseQuizzes := false
-		for _, q := range allQuizzes {
-			if q.LessonID != nil {
-				hasLessons = true
-				if q.Status != domain.QuizReady {
-					allReady = false
-				}
-			} else {
-				hasCourseQuizzes = true
-			}
-		}
-
-		// Only trigger course quizzes if all lesson quizzes are ready AND course quizzes don't already exist
-		if hasLessons && allReady && !hasCourseQuizzes {
-			log.Info("All lesson quizzes ready. Triggering course quizzes.", zap.String("course_id", courseID.String()))
-
-			// Fetch all lessons for the course to get their keywords
-			lessons, err := deps.Lessons.ListByCourse(ctx, courseID)
-			if err != nil {
-				log.Error("failed to list lessons for saga", zap.Error(err))
-				// We can continue, just won't have keywords
-			}
-
-			var allKeywords []string
-			for _, lesson := range lessons {
-				if len(lesson.Keywords) > 0 {
-					var kw []string
-					if err := json.Unmarshal(lesson.Keywords, &kw); err == nil {
-						allKeywords = append(allKeywords, kw...)
-					}
-				}
-			}
-
-			// Mark course quizzes as Ready immediately — they dynamically sample from
-			// the comprehensive lesson question banks created across all lessons (Medium = Basic, Hard = Advanced).
-			for _, diff := range []domain.Difficulty{domain.DifficultyMedium, domain.DifficultyHard} {
-				q := &domain.Quiz{
-					CourseID:   courseID,
-					Difficulty: diff,
-					Status:     domain.QuizReady,
-				}
-				if err := deps.Quizzes.CreateQuiz(ctx, q); err != nil {
-					log.Error("Failed to create course quiz", zap.Error(err))
-					continue
-				}
-			}
+		course, err := deps.Courses.GetByID(ctx, courseID)
+		if err == nil {
+			_ = deps.Cache.Delete(ctx, "course:"+courseID.String())
+			_ = deps.Cache.Delete(ctx, "courses:all")
+			_ = deps.Cache.Delete(ctx, "courses:rank:"+course.Rank)
 		}
 	}
-
+	log.Info("course saga complete", zap.String("course_id", courseID.String()))
 	return nil
 }

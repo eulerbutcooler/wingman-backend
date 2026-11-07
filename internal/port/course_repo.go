@@ -16,5 +16,7 @@ type CourseRepository interface {
 	Update(ctx context.Context, course *domain.Course) error
 	UpdateThumbnail(ctx context.Context, id uuid.UUID, key string) error
 	Publish(ctx context.Context, id uuid.UUID) error
+	SetPublishPending(ctx context.Context, id uuid.UUID, pending bool) error
+	PublishIfPending(ctx context.Context, id uuid.UUID) error
 	Delete(ctx context.Context, id uuid.UUID) error
 }

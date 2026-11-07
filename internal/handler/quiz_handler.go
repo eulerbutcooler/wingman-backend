@@ -59,6 +59,7 @@ func (h *QuizHandler) Get(w http.ResponseWriter, r *http.Request) {
 		r.Context(),
 		quizID,
 		claims.Role == domain.RoleInstructor,
+		claims.UserID,
 	)
 	if err != nil {
 		apierr.WriteJSON(w, mapDomainError(err))
@@ -116,6 +117,10 @@ func (h *QuizHandler) SubmitAnswer(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		apierr.WriteJSON(w, mapDomainError(err))
 		return
+	}
+	if claims.Role != domain.RoleInstructor {
+		// Do not reveal correctness until the attempt is finished.
+		answer.IsCorrect = false
 	}
 	apierr.WriteData(w, http.StatusOK, answer)
 }

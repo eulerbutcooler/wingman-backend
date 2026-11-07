@@ -12,6 +12,42 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const archiveCourseQuizzes = `-- name: ArchiveCourseQuizzes :exec
+UPDATE quizzes SET is_current = false, updated_at = now()
+WHERE course_id = $1 AND is_current
+`
+
+func (q *Queries) ArchiveCourseQuizzes(ctx context.Context, courseID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, archiveCourseQuizzes, courseID)
+	return err
+}
+
+const archiveQuiz = `-- name: ArchiveQuiz :exec
+UPDATE quizzes SET is_current = false, updated_at = now() WHERE id = $1
+`
+
+func (q *Queries) ArchiveQuiz(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, archiveQuiz, id)
+	return err
+}
+
+const countCompletedAttemptsByQuizAndUser = `-- name: CountCompletedAttemptsByQuizAndUser :one
+SELECT count(*) FROM attempts
+WHERE quiz_id = $1 AND user_id = $2 AND ended_at IS NOT NULL
+`
+
+type CountCompletedAttemptsByQuizAndUserParams struct {
+	QuizID uuid.UUID `json:"quiz_id"`
+	UserID uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) CountCompletedAttemptsByQuizAndUser(ctx context.Context, arg CountCompletedAttemptsByQuizAndUserParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countCompletedAttemptsByQuizAndUser, arg.QuizID, arg.UserID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createAnswer = `-- name: CreateAnswer :one
 INSERT INTO answers (attempt_id, question_id, user_answer, is_correct)
 VALUES ($1, $2, $3, $4)
@@ -44,18 +80,19 @@ func (q *Queries) CreateAnswer(ctx context.Context, arg CreateAnswerParams) (Ans
 }
 
 const createAttempt = `-- name: CreateAttempt :one
-INSERT INTO attempts (quiz_id, user_id)
-VALUES ($1, $2)
-RETURNING id, quiz_id, user_id, score, total, started_at, ended_at
+INSERT INTO attempts (quiz_id, user_id, question_ids)
+VALUES ($1, $2, $3)
+RETURNING id, quiz_id, user_id, score, total, started_at, ended_at, question_ids
 `
 
 type CreateAttemptParams struct {
-	QuizID uuid.UUID `json:"quiz_id"`
-	UserID uuid.UUID `json:"user_id"`
+	QuizID      uuid.UUID `json:"quiz_id"`
+	UserID      uuid.UUID `json:"user_id"`
+	QuestionIds []byte    `json:"question_ids"`
 }
 
 func (q *Queries) CreateAttempt(ctx context.Context, arg CreateAttemptParams) (Attempt, error) {
-	row := q.db.QueryRow(ctx, createAttempt, arg.QuizID, arg.UserID)
+	row := q.db.QueryRow(ctx, createAttempt, arg.QuizID, arg.UserID, arg.QuestionIds)
 	var i Attempt
 	err := row.Scan(
 		&i.ID,
@@ -65,6 +102,7 @@ func (q *Queries) CreateAttempt(ctx context.Context, arg CreateAttemptParams) (A
 		&i.Total,
 		&i.StartedAt,
 		&i.EndedAt,
+		&i.QuestionIds,
 	)
 	return i, err
 }
@@ -111,9 +149,9 @@ func (q *Queries) CreateQuestion(ctx context.Context, arg CreateQuestionParams) 
 }
 
 const createQuiz = `-- name: CreateQuiz :one
-INSERT INTO quizzes (course_id, lesson_id, difficulty, status)
-VALUES ($1, $2, $3, $4)
-RETURNING id, course_id, difficulty, status, created_at, updated_at, lesson_id
+INSERT INTO quizzes (course_id, lesson_id, difficulty, status, is_current)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, course_id, difficulty, status, created_at, updated_at, lesson_id, is_current
 `
 
 type CreateQuizParams struct {
@@ -121,6 +159,7 @@ type CreateQuizParams struct {
 	LessonID   pgtype.UUID `json:"lesson_id"`
 	Difficulty string      `json:"difficulty"`
 	Status     string      `json:"status"`
+	IsCurrent  bool        `json:"is_current"`
 }
 
 func (q *Queries) CreateQuiz(ctx context.Context, arg CreateQuizParams) (Quiz, error) {
@@ -129,6 +168,7 @@ func (q *Queries) CreateQuiz(ctx context.Context, arg CreateQuizParams) (Quiz, e
 		arg.LessonID,
 		arg.Difficulty,
 		arg.Status,
+		arg.IsCurrent,
 	)
 	var i Quiz
 	err := row.Scan(
@@ -139,6 +179,7 @@ func (q *Queries) CreateQuiz(ctx context.Context, arg CreateQuizParams) (Quiz, e
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.LessonID,
+		&i.IsCurrent,
 	)
 	return i, err
 }
@@ -161,8 +202,36 @@ func (q *Queries) DeleteQuizzesByCourse(ctx context.Context, courseID uuid.UUID)
 	return err
 }
 
+const getActiveAttemptByQuizAndUser = `-- name: GetActiveAttemptByQuizAndUser :one
+SELECT id, quiz_id, user_id, score, total, started_at, ended_at, question_ids FROM attempts
+WHERE quiz_id = $1 AND user_id = $2 AND ended_at IS NULL
+ORDER BY started_at DESC
+LIMIT 1
+`
+
+type GetActiveAttemptByQuizAndUserParams struct {
+	QuizID uuid.UUID `json:"quiz_id"`
+	UserID uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) GetActiveAttemptByQuizAndUser(ctx context.Context, arg GetActiveAttemptByQuizAndUserParams) (Attempt, error) {
+	row := q.db.QueryRow(ctx, getActiveAttemptByQuizAndUser, arg.QuizID, arg.UserID)
+	var i Attempt
+	err := row.Scan(
+		&i.ID,
+		&i.QuizID,
+		&i.UserID,
+		&i.Score,
+		&i.Total,
+		&i.StartedAt,
+		&i.EndedAt,
+		&i.QuestionIds,
+	)
+	return i, err
+}
+
 const getAttemptByID = `-- name: GetAttemptByID :one
-SELECT id, quiz_id, user_id, score, total, started_at, ended_at FROM attempts WHERE id = $1
+SELECT id, quiz_id, user_id, score, total, started_at, ended_at, question_ids FROM attempts WHERE id = $1
 `
 
 func (q *Queries) GetAttemptByID(ctx context.Context, id uuid.UUID) (Attempt, error) {
@@ -176,6 +245,7 @@ func (q *Queries) GetAttemptByID(ctx context.Context, id uuid.UUID) (Attempt, er
 		&i.Total,
 		&i.StartedAt,
 		&i.EndedAt,
+		&i.QuestionIds,
 	)
 	return i, err
 }
@@ -204,7 +274,8 @@ func (q *Queries) GetQuestionByID(ctx context.Context, id uuid.UUID) (Question, 
 }
 
 const getQuizByCourseAndDifficulty = `-- name: GetQuizByCourseAndDifficulty :one
-SELECT id, course_id, difficulty, status, created_at, updated_at, lesson_id FROM quizzes WHERE course_id = $1 AND difficulty = $2 AND lesson_id IS NULL
+SELECT id, course_id, difficulty, status, created_at, updated_at, lesson_id, is_current FROM quizzes
+WHERE course_id = $1 AND difficulty = $2 AND lesson_id IS NULL AND is_current
 `
 
 type GetQuizByCourseAndDifficultyParams struct {
@@ -223,12 +294,13 @@ func (q *Queries) GetQuizByCourseAndDifficulty(ctx context.Context, arg GetQuizB
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.LessonID,
+		&i.IsCurrent,
 	)
 	return i, err
 }
 
 const getQuizByID = `-- name: GetQuizByID :one
-SELECT id, course_id, difficulty, status, created_at, updated_at, lesson_id FROM quizzes WHERE id = $1
+SELECT id, course_id, difficulty, status, created_at, updated_at, lesson_id, is_current FROM quizzes WHERE id = $1
 `
 
 func (q *Queries) GetQuizByID(ctx context.Context, id uuid.UUID) (Quiz, error) {
@@ -242,12 +314,14 @@ func (q *Queries) GetQuizByID(ctx context.Context, id uuid.UUID) (Quiz, error) {
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.LessonID,
+		&i.IsCurrent,
 	)
 	return i, err
 }
 
 const getQuizByLessonAndDifficulty = `-- name: GetQuizByLessonAndDifficulty :one
-SELECT id, course_id, difficulty, status, created_at, updated_at, lesson_id FROM quizzes WHERE lesson_id = $1 AND difficulty = $2
+SELECT id, course_id, difficulty, status, created_at, updated_at, lesson_id, is_current FROM quizzes
+WHERE lesson_id = $1 AND difficulty = $2 AND is_current
 `
 
 type GetQuizByLessonAndDifficultyParams struct {
@@ -266,6 +340,7 @@ func (q *Queries) GetQuizByLessonAndDifficulty(ctx context.Context, arg GetQuizB
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.LessonID,
+		&i.IsCurrent,
 	)
 	return i, err
 }
@@ -289,6 +364,42 @@ func (q *Queries) ListAnswersByAttempt(ctx context.Context, attemptID uuid.UUID)
 			&i.QuestionID,
 			&i.UserAnswer,
 			&i.IsCorrect,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listQuestionsByIDs = `-- name: ListQuestionsByIDs :many
+SELECT id, quiz_id, type, question, choices, answer, order_idx, topic_id, explanation, difficulty, topic_phrase FROM questions WHERE id = ANY($1::uuid[])
+`
+
+func (q *Queries) ListQuestionsByIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]Question, error) {
+	rows, err := q.db.Query(ctx, listQuestionsByIDs, dollar_1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Question{}
+	for rows.Next() {
+		var i Question
+		if err := rows.Scan(
+			&i.ID,
+			&i.QuizID,
+			&i.Type,
+			&i.Question,
+			&i.Choices,
+			&i.Answer,
+			&i.OrderIdx,
+			&i.TopicID,
+			&i.Explanation,
+			&i.Difficulty,
+			&i.TopicPhrase,
 		); err != nil {
 			return nil, err
 		}
@@ -337,7 +448,9 @@ func (q *Queries) ListQuestionsByQuiz(ctx context.Context, quizID uuid.UUID) ([]
 }
 
 const listQuizzesByCourse = `-- name: ListQuizzesByCourse :many
-SELECT id, course_id, difficulty, status, created_at, updated_at, lesson_id FROM quizzes WHERE course_id = $1 ORDER BY lesson_id ASC, difficulty ASC
+SELECT id, course_id, difficulty, status, created_at, updated_at, lesson_id, is_current FROM quizzes
+WHERE course_id = $1 AND is_current
+ORDER BY lesson_id ASC, difficulty ASC
 `
 
 func (q *Queries) ListQuizzesByCourse(ctx context.Context, courseID uuid.UUID) ([]Quiz, error) {
@@ -357,6 +470,7 @@ func (q *Queries) ListQuizzesByCourse(ctx context.Context, courseID uuid.UUID) (
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.LessonID,
+			&i.IsCurrent,
 		); err != nil {
 			return nil, err
 		}
@@ -366,6 +480,20 @@ func (q *Queries) ListQuizzesByCourse(ctx context.Context, courseID uuid.UUID) (
 		return nil, err
 	}
 	return items, nil
+}
+
+const setQuizCurrent = `-- name: SetQuizCurrent :exec
+UPDATE quizzes SET is_current = $2, updated_at = now() WHERE id = $1
+`
+
+type SetQuizCurrentParams struct {
+	ID        uuid.UUID `json:"id"`
+	IsCurrent bool      `json:"is_current"`
+}
+
+func (q *Queries) SetQuizCurrent(ctx context.Context, arg SetQuizCurrentParams) error {
+	_, err := q.db.Exec(ctx, setQuizCurrent, arg.ID, arg.IsCurrent)
+	return err
 }
 
 const updateAttempt = `-- name: UpdateAttempt :exec

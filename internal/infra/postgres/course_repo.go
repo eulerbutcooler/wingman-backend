@@ -50,7 +50,7 @@ func (r *courseRepo) GetByID(ctx context.Context, id uuid.UUID) (*domain.Course,
 }
 
 func (r *courseRepo) ListAll(ctx context.Context) ([]domain.Course, error) {
-	rows, err := r.pool.Query(ctx, "SELECT id, title, description, rank, instructor_id, published, thumbnail_key, created_at, updated_at FROM courses ORDER BY created_at DESC")
+	rows, err := r.pool.Query(ctx, "SELECT id, title, description, rank, instructor_id, published, publish_pending, thumbnail_key, created_at, updated_at FROM courses ORDER BY created_at DESC")
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +59,7 @@ func (r *courseRepo) ListAll(ctx context.Context) ([]domain.Course, error) {
 	courses := []domain.Course{}
 	for rows.Next() {
 		var c gen.Course
-		if err := rows.Scan(&c.ID, &c.Title, &c.Description, &c.Rank, &c.InstructorID, &c.Published, &c.ThumbnailKey, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		if err := rows.Scan(&c.ID, &c.Title, &c.Description, &c.Rank, &c.InstructorID, &c.Published, &c.PublishPending, &c.ThumbnailKey, &c.CreatedAt, &c.UpdatedAt); err != nil {
 			return nil, err
 		}
 		courses = append(courses, *toDomainCourse(c))
@@ -117,20 +117,32 @@ func (r *courseRepo) Publish(ctx context.Context, id uuid.UUID) error {
 	return r.q.PublishCourse(ctx, id)
 }
 
+func (r *courseRepo) SetPublishPending(ctx context.Context, id uuid.UUID, pending bool) error {
+	return r.q.SetCoursePublishPending(ctx, gen.SetCoursePublishPendingParams{
+		ID:             id,
+		PublishPending: pending,
+	})
+}
+
+func (r *courseRepo) PublishIfPending(ctx context.Context, id uuid.UUID) error {
+	return r.q.PublishCourseIfPending(ctx, id)
+}
+
 func (r *courseRepo) Delete(ctx context.Context, id uuid.UUID) error {
 	return r.q.DeleteCourse(ctx, id)
 }
 
 func toDomainCourse(course gen.Course) *domain.Course {
 	return &domain.Course{
-		ID:           course.ID,
-		Title:        course.Title,
-		Description:  course.Description,
-		Rank:         course.Rank,
-		InstructorID: course.InstructorID,
-		Published:    course.Published,
-		ThumbnailKey: course.ThumbnailKey,
-		CreatedAt:    course.CreatedAt,
-		UpdatedAt:    course.UpdatedAt,
+		ID:             course.ID,
+		Title:          course.Title,
+		Description:    course.Description,
+		Rank:           course.Rank,
+		InstructorID:   course.InstructorID,
+		Published:      course.Published,
+		PublishPending: course.PublishPending,
+		ThumbnailKey:   course.ThumbnailKey,
+		CreatedAt:      course.CreatedAt,
+		UpdatedAt:      course.UpdatedAt,
 	}
 }

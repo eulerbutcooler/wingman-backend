@@ -90,6 +90,42 @@ func (q *Queries) GetFileByID(ctx context.Context, id uuid.UUID) (File, error) {
 	return i, err
 }
 
+const listFilesByCourse = `-- name: ListFilesByCourse :many
+SELECT f.id, f.lesson_id, f.file_name, f.file_type, f.minio_key, f.ingest_status, f.created_at, f.updated_at FROM files f
+JOIN lessons l ON l.id = f.lesson_id
+WHERE l.course_id = $1
+ORDER BY f.created_at DESC
+`
+
+func (q *Queries) ListFilesByCourse(ctx context.Context, courseID uuid.UUID) ([]File, error) {
+	rows, err := q.db.Query(ctx, listFilesByCourse, courseID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []File{}
+	for rows.Next() {
+		var i File
+		if err := rows.Scan(
+			&i.ID,
+			&i.LessonID,
+			&i.FileName,
+			&i.FileType,
+			&i.MinioKey,
+			&i.IngestStatus,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listFilesByLesson = `-- name: ListFilesByLesson :many
 SELECT id, lesson_id, file_name, file_type, minio_key, ingest_status, created_at, updated_at FROM files WHERE lesson_id = $1 ORDER BY created_at DESC
 `

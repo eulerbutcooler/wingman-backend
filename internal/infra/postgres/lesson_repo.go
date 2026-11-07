@@ -201,6 +201,30 @@ func (r *lessonRepo) CreateTopics(ctx context.Context, lessonID uuid.UUID, topic
 	return nil
 }
 
+func (r *lessonRepo) ListTopicsByCourse(ctx context.Context, courseID uuid.UUID) ([]domain.LessonTopic, error) {
+	rows, err := r.q.ListLessonTopicsByCourse(ctx, courseID)
+	if err != nil {
+		return nil, err
+	}
+	topics := make([]domain.LessonTopic, 0, len(rows))
+	for _, row := range rows {
+		var t domain.LessonTopic
+		if len(row.Slides) > 0 {
+			if err := json.Unmarshal(row.Slides, &t.Slides); err != nil {
+				return nil, err
+			}
+		}
+		t.ID = row.ID
+		t.LessonID = row.LessonID
+		t.Title = row.Title
+		t.OrderIndex = int(row.OrderIndex)
+		t.CreatedAt = row.CreatedAt
+		t.UpdatedAt = row.UpdatedAt
+		topics = append(topics, t)
+	}
+	return topics, nil
+}
+
 func (r *lessonRepo) ListTopicsByLesson(ctx context.Context, lessonID uuid.UUID) ([]domain.LessonTopic, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT id, lesson_id, title, order_index, slides, created_at, updated_at

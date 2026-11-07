@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -83,19 +84,38 @@ type QuizWithQuestions struct {
 	Questions []domain.Question `json:"questions,omitempty"`
 }
 
-func (s *QuizService) GetQuiz(ctx context.Context, quizID uuid.UUID, includeAnswers bool) (*QuizWithQuestions, error) {
+func (s *QuizService) GetQuiz(
+	ctx context.Context,
+	quizID uuid.UUID,
+	includeAnswers bool,
+	userID uuid.UUID,
+) (*QuizWithQuestions, error) {
 	quiz, err := s.quizzes.GetQuizByID(ctx, quizID)
 	if err != nil {
 		return nil, err
 	}
 
 	var questions []domain.Question
-	if quiz.LessonID != nil {
-		// Lesson quiz: 1 easy question per topic from the question bank
-		questions, err = s.quizzes.SampleQuestionsByQuiz(ctx, quizID, 0)
-	} else {
-		// Course exam: sample questions matching difficulty (medium for basic, hard for advanced)
-		questions, err = s.quizzes.SampleQuestionsByCourse(ctx, quiz.CourseID, quiz.Difficulty, 0)
+	// Once an attempt has started, always return the exact question set stored
+	// on that attempt. Sampling again here would show a different exam and make
+	// unanswered questions impossible to score correctly.
+	if !includeAnswers && userID != uuid.Nil {
+		if active, activeErr := s.quizzes.GetActiveAttemptByQuizAndUser(ctx, quizID, userID); activeErr == nil && len(active.QuestionIDs) > 0 {
+			questions, err = s.quizzes.ListQuestionsByIDs(ctx, active.QuestionIDs)
+			if err == nil {
+				questions = orderQuestions(questions, active.QuestionIDs)
+			}
+		}
+	}
+
+	if len(questions) == 0 {
+		if quiz.LessonID != nil {
+			// Lesson quiz: 1 easy question per topic from the question bank
+			questions, err = s.quizzes.SampleQuestionsByQuiz(ctx, quizID, 0)
+		} else {
+			// Course exam: sample a bounded set matching difficulty (medium for basic, hard for advanced)
+			questions, err = s.quizzes.SampleQuestionsByCourse(ctx, quiz.CourseID, quiz.Difficulty, courseExamQuestionCount)
+		}
 	}
 	if err != nil || len(questions) == 0 {
 		questions, err = s.quizzes.ListQuestionsByQuiz(ctx, quizID)
@@ -106,22 +126,85 @@ func (s *QuizService) GetQuiz(ctx context.Context, quizID uuid.UUID, includeAnsw
 
 	if !includeAnswers {
 		for i := range questions {
-			// Strip answers for students so they can't inspect them during an attempt.
+			// Strip answers and explanations for students so they can't inspect
+			// the correct response before or during an attempt.
 			questions[i].Answer = ""
+			questions[i].Explanation = ""
 		}
 	}
 
 	return &QuizWithQuestions{Quiz: *quiz, Questions: questions}, nil
 }
 
+const (
+	maxAttemptsPerQuiz      = 3
+	courseExamQuestionCount = 20
+)
+
+func orderQuestions(questions []domain.Question, ids []uuid.UUID) []domain.Question {
+	byID := make(map[uuid.UUID]domain.Question, len(questions))
+	for _, q := range questions {
+		byID[q.ID] = q
+	}
+	ordered := make([]domain.Question, 0, len(ids))
+	for _, id := range ids {
+		if q, ok := byID[id]; ok {
+			ordered = append(ordered, q)
+		}
+	}
+	return ordered
+}
+
 func (s *QuizService) StartAttempt(ctx context.Context, quizID, userID uuid.UUID) (*domain.Attempt, error) {
-	if _, err := s.quizzes.GetQuizByID(ctx, quizID); err != nil {
+	quiz, err := s.quizzes.GetQuizByID(ctx, quizID)
+	if err != nil {
+		return nil, err
+	}
+	if quiz.Status != domain.QuizReady {
+		return nil, fmt.Errorf("%w: quiz is not ready", domain.ErrConflict)
+	}
+	if !quiz.IsCurrent {
+		return nil, fmt.Errorf("%w: quiz is no longer current", domain.ErrConflict)
+	}
+
+	// Resume an in-flight attempt instead of burning another attempt on a reload.
+	active, err := s.quizzes.GetActiveAttemptByQuizAndUser(ctx, quizID, userID)
+	if err == nil {
+		return active, nil
+	}
+	if !errors.Is(err, domain.ErrNotFound) {
 		return nil, err
 	}
 
+	completed, err := s.quizzes.CountCompletedAttemptsByQuizAndUser(ctx, quizID, userID)
+	if err != nil {
+		return nil, err
+	}
+	if completed >= maxAttemptsPerQuiz {
+		return nil, fmt.Errorf("%w: maximum attempts reached", domain.ErrConflict)
+	}
+
+	var sampled []domain.Question
+	if quiz.LessonID != nil {
+		sampled, err = s.quizzes.SampleQuestionsByQuiz(ctx, quizID, 0)
+	} else {
+		sampled, err = s.quizzes.SampleQuestionsByCourse(ctx, quiz.CourseID, quiz.Difficulty, courseExamQuestionCount)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(sampled) == 0 {
+		return nil, fmt.Errorf("%w: this quiz has no questions", domain.ErrConflict)
+	}
+	questionIDs := make([]uuid.UUID, len(sampled))
+	for i, q := range sampled {
+		questionIDs[i] = q.ID
+	}
+
 	attempt := &domain.Attempt{
-		QuizID: quizID,
-		UserID: userID,
+		QuizID:      quizID,
+		UserID:      userID,
+		QuestionIDs: questionIDs,
 	}
 	if err := s.quizzes.CreateAttempt(ctx, attempt); err != nil {
 		return nil, err
@@ -137,10 +220,28 @@ func (s *QuizService) SubmitAnswer(ctx context.Context, attemptID, questionID, u
 	if attempt.UserID != userID {
 		return nil, domain.ErrForbidden
 	}
+	if attempt.EndedAt != nil {
+		return nil, fmt.Errorf("%w: attempt already finished", domain.ErrConflict)
+	}
 
 	question, err := s.quizzes.GetQuestionByID(ctx, questionID)
 	if err != nil {
 		return nil, err
+	}
+	if question.QuizID != attempt.QuizID {
+		return nil, domain.ErrForbidden
+	}
+	if len(attempt.QuestionIDs) > 0 {
+		found := false
+		for _, id := range attempt.QuestionIDs {
+			if id == questionID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, domain.ErrForbidden
+		}
 	}
 
 	var isCorrect bool
@@ -195,14 +296,28 @@ func (s *QuizService) FinishAttempt(ctx context.Context, attemptID, userID uuid.
 		return nil, err
 	}
 
-	var correct int
+	// Unanswered questions are wrong. Use the stored attempt question set as
+	// the denominator; fall back to submitted answers for legacy attempts.
+	correctByQuestion := make(map[uuid.UUID]bool, len(answers))
 	for _, a := range answers {
-		if a.IsCorrect {
-			correct++
+		correctByQuestion[a.QuestionID] = a.IsCorrect
+	}
+	var correct int
+	total := len(attempt.QuestionIDs)
+	if total > 0 {
+		for _, id := range attempt.QuestionIDs {
+			if correctByQuestion[id] {
+				correct++
+			}
+		}
+	} else {
+		total = len(answers)
+		for _, a := range answers {
+			if a.IsCorrect {
+				correct++
+			}
 		}
 	}
-
-	total := len(answers)
 	var score float64
 	if total > 0 {
 		score = float64(correct) / float64(total) * 100
@@ -268,14 +383,6 @@ func (s *QuizService) ResetQuiz(ctx context.Context, quizID, instructorID uuid.U
 		return domain.ErrForbidden
 	}
 
-	if err := s.quizzes.DeleteQuestionsByQuiz(ctx, quizID); err != nil {
-		return err
-	}
-
-	if err := s.quizzes.UpdateQuizStatus(ctx, quizID, domain.QuizGenerating); err != nil {
-		return err
-	}
-
 	s.cache.Delete(ctx, "quiz:"+quizID.String())
 	s.cache.Delete(ctx, "quizzes:course:"+course.ID.String())
 
@@ -299,10 +406,27 @@ func (s *QuizService) ResetQuiz(ctx context.Context, quizID, instructorID uuid.U
 		}
 	}
 
+	// Keep the old quiz, questions, and attempts intact. Create a new current
+	// row so an in-flight old generation cannot overwrite the reset quiz.
+	if err := s.quizzes.ArchiveQuiz(ctx, quiz.ID); err != nil {
+		return err
+	}
+	newQuiz := &domain.Quiz{
+		CourseID:   quiz.CourseID,
+		LessonID:   quiz.LessonID,
+		Difficulty: quiz.Difficulty,
+		Status:     domain.QuizGenerating,
+		IsCurrent:  true,
+	}
+	if err := s.quizzes.CreateQuiz(ctx, newQuiz); err != nil {
+		_ = s.quizzes.SetQuizCurrent(ctx, quiz.ID, true)
+		return err
+	}
+
 	payload, err := json.Marshal(map[string]any{
 		"type":         "lesson",
 		"request_id":   uuid.NewString(),
-		"quiz_id":      quiz.ID.String(),
+		"quiz_id":      newQuiz.ID.String(),
 		"course_id":    course.ID.String(),
 		"lesson_id":    quiz.LessonID.String(),
 		"keywords":     keywords,
@@ -310,8 +434,15 @@ func (s *QuizService) ResetQuiz(ctx context.Context, quizID, instructorID uuid.U
 		"limit_chunks": 20,
 	})
 	if err != nil {
+		_ = s.quizzes.ArchiveQuiz(ctx, newQuiz.ID)
+		_ = s.quizzes.SetQuizCurrent(ctx, quiz.ID, true)
 		return fmt.Errorf("marshal quiz request: %w", err)
 	}
 
-	return s.queue.Publish(ctx, nats.SubjectQuizRequest, payload)
+	if err := s.queue.Publish(ctx, nats.SubjectQuizRequest, payload); err != nil {
+		_ = s.quizzes.ArchiveQuiz(ctx, newQuiz.ID)
+		_ = s.quizzes.SetQuizCurrent(ctx, quiz.ID, true)
+		return err
+	}
+	return nil
 }

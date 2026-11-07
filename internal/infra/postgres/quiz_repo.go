@@ -36,6 +36,7 @@ func (r *quizRepo) CreateQuiz(ctx context.Context, quiz *domain.Quiz) error {
 		LessonID:   lessonID,
 		Difficulty: string(quiz.Difficulty),
 		Status:     string(quiz.Status),
+		IsCurrent:  quiz.IsCurrent,
 	})
 	if err != nil {
 		return err
@@ -103,7 +104,7 @@ func (r *quizRepo) ListQuizzesByCourseWithAttempts(ctx context.Context, courseID
 		       (SELECT a.score FROM attempts a WHERE a.quiz_id = q.id AND a.user_id = $2 AND a.ended_at IS NOT NULL ORDER BY a.ended_at DESC LIMIT 1) AS last_score,
 		       EXISTS (SELECT 1 FROM attempts a WHERE a.quiz_id = q.id AND a.user_id = $2 AND a.ended_at IS NOT NULL) AS is_attempted
 		FROM quizzes q
-		WHERE q.course_id = $1
+		WHERE q.course_id = $1 AND q.is_current
 		ORDER BY q.created_at ASC
 	`, courseID, userID)
 	if err != nil {
@@ -150,6 +151,21 @@ func (r *quizRepo) UpdateQuizStatus(ctx context.Context, id uuid.UUID, status do
 	})
 }
 
+func (r *quizRepo) ArchiveQuiz(ctx context.Context, id uuid.UUID) error {
+	return r.q.ArchiveQuiz(ctx, id)
+}
+
+func (r *quizRepo) SetQuizCurrent(ctx context.Context, id uuid.UUID, current bool) error {
+	return r.q.SetQuizCurrent(ctx, gen.SetQuizCurrentParams{
+		ID:        id,
+		IsCurrent: current,
+	})
+}
+
+func (r *quizRepo) ArchiveCourseQuizzes(ctx context.Context, courseID uuid.UUID) error {
+	return r.q.ArchiveCourseQuizzes(ctx, courseID)
+}
+
 func (r *quizRepo) DeleteQuizzesByCourse(ctx context.Context, courseID uuid.UUID) error {
 	return r.q.DeleteQuizzesByCourse(ctx, courseID)
 }
@@ -160,6 +176,7 @@ func toDomainQuiz(q gen.Quiz) *domain.Quiz {
 		CourseID:   q.CourseID,
 		Difficulty: domain.Difficulty(q.Difficulty),
 		Status:     domain.QuizStatus(q.Status),
+		IsCurrent:  q.IsCurrent,
 		CreatedAt:  q.CreatedAt,
 		UpdatedAt:  q.UpdatedAt,
 	}
@@ -312,6 +329,24 @@ func (r *quizRepo) SampleQuestionsByCourse(ctx context.Context, courseID uuid.UU
 	return questions, nil
 }
 
+func toDomainQuestion(q gen.Question) *domain.Question {
+	question := &domain.Question{
+		ID:          q.ID,
+		QuizID:      q.QuizID,
+		Type:        domain.QuestionType(q.Type),
+		Question:    q.Question,
+		Answer:      q.Answer,
+		OrderIdx:    int(q.OrderIdx),
+		Explanation: q.Explanation.String,
+		Difficulty:  q.Difficulty.String,
+		TopicPhrase: q.TopicPhrase.String,
+	}
+	if len(q.Choices) > 0 {
+		_ = json.Unmarshal(q.Choices, &question.Choices)
+	}
+	return question
+}
+
 func (r *quizRepo) scanQuestions(rows pgx.Rows) ([]domain.Question, error) {
 	questions := make([]domain.Question, 0)
 	for rows.Next() {
@@ -394,12 +429,63 @@ func (r *quizRepo) DeleteQuestionsByQuiz(ctx context.Context, quizID uuid.UUID) 
 	return r.q.DeleteQuestionsByQuiz(ctx, quizID)
 }
 
+// ReplaceQuestions atomically removes the quiz's old questions and inserts the
+// new bank in one transaction. The bulk CopyFrom avoids one round trip per row.
+func (r *quizRepo) ReplaceQuestions(ctx context.Context, quizID uuid.UUID, questions []domain.Question) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	if _, err := tx.Exec(ctx, "DELETE FROM questions WHERE quiz_id = $1", quizID); err != nil {
+		return err
+	}
+
+	rows := make([][]any, len(questions))
+	for i, q := range questions {
+		choicesJSON, err := json.Marshal(q.Choices)
+		if err != nil {
+			return err
+		}
+		rows[i] = []any{
+			q.QuizID,
+			string(q.Type),
+			q.Question,
+			choicesJSON,
+			q.Answer,
+			int32(q.OrderIdx),
+			q.Explanation,
+			q.Difficulty,
+			q.TopicPhrase,
+		}
+	}
+
+	if len(rows) > 0 {
+		if _, err := tx.CopyFrom(
+			ctx,
+			pgx.Identifier{"questions"},
+			[]string{"quiz_id", "type", "question", "choices", "answer", "order_idx", "explanation", "difficulty", "topic_phrase"},
+			pgx.CopyFromRows(rows),
+		); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit(ctx)
+}
+
 // Attempts
 
 func (r *quizRepo) CreateAttempt(ctx context.Context, attempt *domain.Attempt) error {
+	questionIDs, err := json.Marshal(attempt.QuestionIDs)
+	if err != nil {
+		return err
+	}
 	row, err := r.q.CreateAttempt(ctx, gen.CreateAttemptParams{
-		QuizID: attempt.QuizID,
-		UserID: attempt.UserID,
+		QuizID:      attempt.QuizID,
+		UserID:      attempt.UserID,
+		QuestionIds: questionIDs,
 	})
 	if err != nil {
 		return err
@@ -418,6 +504,43 @@ func (r *quizRepo) GetAttemptByID(ctx context.Context, id uuid.UUID) (*domain.At
 		return nil, err
 	}
 	return toDomainAttempt(row), nil
+}
+
+func (r *quizRepo) GetActiveAttemptByQuizAndUser(ctx context.Context, quizID, userID uuid.UUID) (*domain.Attempt, error) {
+	row, err := r.q.GetActiveAttemptByQuizAndUser(ctx, gen.GetActiveAttemptByQuizAndUserParams{
+		QuizID: quizID,
+		UserID: userID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, domain.ErrNotFound
+		}
+		return nil, err
+	}
+	return toDomainAttempt(row), nil
+}
+
+func (r *quizRepo) CountCompletedAttemptsByQuizAndUser(ctx context.Context, quizID, userID uuid.UUID) (int, error) {
+	count, err := r.q.CountCompletedAttemptsByQuizAndUser(ctx, gen.CountCompletedAttemptsByQuizAndUserParams{
+		QuizID: quizID,
+		UserID: userID,
+	})
+	if err != nil {
+		return 0, err
+	}
+	return int(count), nil
+}
+
+func (r *quizRepo) ListQuestionsByIDs(ctx context.Context, ids []uuid.UUID) ([]domain.Question, error) {
+	rows, err := r.q.ListQuestionsByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	questions := make([]domain.Question, len(rows))
+	for i, row := range rows {
+		questions[i] = *toDomainQuestion(row)
+	}
+	return questions, nil
 }
 
 func (r *quizRepo) UpdateAttempt(ctx context.Context, attempt *domain.Attempt) error {
@@ -441,6 +564,9 @@ func toDomainAttempt(a gen.Attempt) *domain.Attempt {
 		Score:     a.Score,
 		Total:     int(a.Total),
 		StartedAt: a.StartedAt,
+	}
+	if len(a.QuestionIds) > 0 {
+		_ = json.Unmarshal(a.QuestionIds, &attempt.QuestionIDs)
 	}
 	if a.EndedAt.Valid {
 		attempt.EndedAt = &a.EndedAt.Time

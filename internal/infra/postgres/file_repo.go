@@ -59,6 +59,18 @@ func (r *fileRepo) ListByLesson(ctx context.Context, lessonID uuid.UUID) ([]doma
 	return files, nil
 }
 
+func (r *fileRepo) ListByCourse(ctx context.Context, courseID uuid.UUID) ([]domain.FileAsset, error) {
+	rows, err := r.q.ListFilesByCourse(ctx, courseID)
+	if err != nil {
+		return nil, err
+	}
+	files := make([]domain.FileAsset, len(rows))
+	for i, row := range rows {
+		files[i] = *toDomainFile(row)
+	}
+	return files, nil
+}
+
 func (r *fileRepo) UpdateIngestStatus(ctx context.Context, fileID uuid.UUID, status domain.IngestStatus) error {
 	return r.q.UpdateFileIngestStatus(ctx, gen.UpdateFileIngestStatusParams{
 		ID:           fileID,

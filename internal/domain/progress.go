@@ -31,14 +31,14 @@ type FileProgress struct {
 
 // Aggregated struct for the frontend
 type UserCourseProgressData struct {
-	CourseID      uuid.UUID                 `json:"course_id"`
-	IsCompleted   bool                      `json:"is_completed"`
-	CompletedAt   *time.Time                `json:"completed_at,omitempty"`
-	Lessons       map[uuid.UUID]*LessonProg `json:"lessons"`
+	CourseID    uuid.UUID                 `json:"course_id"`
+	IsCompleted bool                      `json:"is_completed"`
+	CompletedAt *time.Time                `json:"completed_at,omitempty"`
+	Lessons     map[uuid.UUID]*LessonProg `json:"lessons"`
 }
 
 type LessonProg struct {
-	IsCompleted bool                    `json:"is_completed"`
-	CompletedAt *time.Time              `json:"completed_at,omitempty"`
-	ViewedFiles map[uuid.UUID]bool      `json:"viewed_files"`
+	IsCompleted bool               `json:"is_completed"`
+	CompletedAt *time.Time         `json:"completed_at,omitempty"`
+	ViewedFiles map[uuid.UUID]bool `json:"viewed_files"`
 }

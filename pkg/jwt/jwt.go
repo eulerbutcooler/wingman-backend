@@ -55,6 +55,7 @@ func ValidateToken(tokenStr, secret string) (*Claims, error) {
 		},
 		jwt.WithValidMethods([]string{"HS256"}),
 		jwt.WithIssuer(issuer),
+		jwt.WithExpirationRequired(),
 	)
 	if err != nil {
 		return nil, err

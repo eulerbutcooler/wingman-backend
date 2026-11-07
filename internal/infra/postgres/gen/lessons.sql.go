@@ -206,6 +206,41 @@ func (q *Queries) ListLessonPlanBacklog(ctx context.Context) ([]ListLessonPlanBa
 	return items, nil
 }
 
+const listLessonTopicsByCourse = `-- name: ListLessonTopicsByCourse :many
+SELECT t.id, t.lesson_id, t.title, t.order_index, t.slides, t.created_at, t.updated_at FROM lesson_topics t
+JOIN lessons l ON l.id = t.lesson_id
+WHERE l.course_id = $1
+ORDER BY t.lesson_id ASC, t.order_index ASC
+`
+
+func (q *Queries) ListLessonTopicsByCourse(ctx context.Context, courseID uuid.UUID) ([]LessonTopic, error) {
+	rows, err := q.db.Query(ctx, listLessonTopicsByCourse, courseID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LessonTopic{}
+	for rows.Next() {
+		var i LessonTopic
+		if err := rows.Scan(
+			&i.ID,
+			&i.LessonID,
+			&i.Title,
+			&i.OrderIndex,
+			&i.Slides,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLessonsByCourse = `-- name: ListLessonsByCourse :many
 SELECT id, course_id, title, order_idx, created_at, updated_at, keywords, syllabus_row_index, lesson_plan_key, lesson_plan_status, lesson_plan_error FROM lessons WHERE course_id = $1 AND order_idx >= 0
 ORDER BY order_idx ASC

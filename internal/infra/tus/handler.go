@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/Amanyd/backend/internal/config"
 	"github.com/Amanyd/backend/internal/domain"
 	natsinfra "github.com/Amanyd/backend/internal/infra/nats"
 	"github.com/Amanyd/backend/internal/port"
+	"github.com/Amanyd/backend/pkg/jwt"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awscreds "github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -19,13 +21,28 @@ import (
 	"go.uber.org/zap"
 )
 
+const maxUploadBytes int64 = 2 << 30 // 2 GiB
+
+var uploadFileTypes = map[string]domain.FileType{
+	".pdf":  domain.FileTypePDF,
+	".ppt":  domain.FileTypePPT,
+	".pptx": domain.FileTypePPT,
+	".ppsx": domain.FileTypePPT,
+	".docx": domain.FileTypeDOCX,
+	".mp4":  domain.FileTypeVideo,
+	".mov":  domain.FileTypeVideo,
+	".webm": domain.FileTypeVideo,
+	".mkv":  domain.FileTypeVideo,
+}
+
 type TUSDeps struct {
-	Files   port.FileRepository
-	Lessons port.LessonRepository
-	Courses port.CourseRepository
-	Users   port.UserRepository
-	Queue   port.MessageQueue
-	Bucket  string
+	Files           port.FileRepository
+	Lessons         port.LessonRepository
+	Courses         port.CourseRepository
+	Users           port.UserRepository
+	Queue           port.MessageQueue
+	Bucket          string
+	JWTAccessSecret string
 }
 
 func NewTUSHandler(cfg config.MinIOConfig, deps TUSDeps, logger *zap.Logger) (*handler.Handler, error) {
@@ -50,9 +67,72 @@ func NewTUSHandler(cfg config.MinIOConfig, deps TUSDeps, logger *zap.Logger) (*h
 	h, err := handler.NewHandler(handler.Config{
 		BasePath:              "/api/v1/files/tus/",
 		StoreComposer:         composer,
+		MaxSize:               maxUploadBytes,
 		NotifyCompleteUploads: true,
 		NotifyCreatedUploads:  true,
 		Cors:                  &handler.CorsConfig{Disable: true},
+		PreUploadCreateCallback: func(hook handler.HookEvent) (handler.HTTPResponse, handler.FileInfoChanges, error) {
+			claims, err := jwt.ValidateToken(
+				strings.TrimPrefix(hook.HTTPRequest.Header.Get("Authorization"), "Bearer "),
+				deps.JWTAccessSecret,
+			)
+			if err != nil {
+				return handler.HTTPResponse{}, handler.FileInfoChanges{},
+					handler.NewError("ERR_UNAUTHORIZED", "invalid upload token", 401)
+			}
+			if claims.Role != string(domain.RoleInstructor) {
+				return handler.HTTPResponse{}, handler.FileInfoChanges{},
+					handler.NewError("ERR_FORBIDDEN", "only instructors can upload files", 403)
+			}
+
+			instructorID, err := uuid.Parse(claims.UserID)
+			if err != nil {
+				return handler.HTTPResponse{}, handler.FileInfoChanges{},
+					handler.NewError("ERR_UNAUTHORIZED", "invalid upload token", 401)
+			}
+			lessonID, err := uuid.Parse(hook.Upload.MetaData["lesson_id"])
+			if err != nil {
+				return handler.HTTPResponse{}, handler.FileInfoChanges{},
+					handler.NewError("ERR_INVALID_METADATA", "invalid lesson_id", 400)
+			}
+
+			lesson, err := deps.Lessons.GetByID(hook.Context, lessonID)
+			if err != nil {
+				return handler.HTTPResponse{}, handler.FileInfoChanges{},
+					handler.NewError("ERR_INVALID_METADATA", "lesson not found", 404)
+			}
+			course, err := deps.Courses.GetByID(hook.Context, lesson.CourseID)
+			if err != nil {
+				return handler.HTTPResponse{}, handler.FileInfoChanges{},
+					handler.NewError("ERR_INVALID_METADATA", "course not found", 404)
+			}
+			if course.InstructorID != instructorID {
+				return handler.HTTPResponse{}, handler.FileInfoChanges{},
+					handler.NewError("ERR_FORBIDDEN", "you do not own this course", 403)
+			}
+
+			fileName := strings.TrimSpace(hook.Upload.MetaData["file_name"])
+			if fileName == "" {
+				return handler.HTTPResponse{}, handler.FileInfoChanges{},
+					handler.NewError("ERR_INVALID_METADATA", "file_name is required", 400)
+			}
+			fileName = filepath.Base(fileName)
+			ext := strings.ToLower(filepath.Ext(fileName))
+			fileType, ok := uploadFileTypes[ext]
+			if !ok {
+				return handler.HTTPResponse{}, handler.FileInfoChanges{},
+					handler.NewError("ERR_INVALID_FILE_TYPE", "unsupported file type", 400)
+			}
+
+			return handler.HTTPResponse{}, handler.FileInfoChanges{
+				MetaData: handler.MetaData{
+					"lesson_id":     lessonID.String(),
+					"file_name":     fileName,
+					"file_type":     string(fileType),
+					"instructor_id": instructorID.String(),
+				},
+			}, nil
+		},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("tus handler: %w", err)

@@ -89,12 +89,13 @@ func main() {
 
 	// TUS handler
 	tusH, err := tusinfra.NewTUSHandler(cfg.MinIO, tusinfra.TUSDeps{
-		Files:   fileRepo,
-		Lessons: lessonRepo,
-		Courses: courseRepo,
-		Users:   userRepo,
-		Queue:   queue,
-		Bucket:  cfg.MinIO.MinIOBucket,
+		Files:           fileRepo,
+		Lessons:         lessonRepo,
+		Courses:         courseRepo,
+		Users:           userRepo,
+		Queue:           queue,
+		Bucket:          cfg.MinIO.MinIOBucket,
+		JWTAccessSecret: cfg.JWT.JWTAccessSecret,
 	}, log)
 	if err != nil {
 		log.Fatal("tus handler", zap.Error(err))
@@ -128,7 +129,7 @@ func main() {
 	// Resume lesson-plan PDFs left pending/generating by a previous process.
 	go lessonPlanSvc.ResumeBacklog(context.Background())
 	analyticsSvc := service.NewAnalyticsService(analyticsRepo)
-	progressSvc := service.NewProgressService(progressRepo)
+	progressSvc := service.NewProgressService(progressRepo, lessonRepo, courseRepo)
 
 	// Handlers
 	userH := handler.NewUserHandler(userSvc)
@@ -163,6 +164,7 @@ func main() {
 		if err := worker.StartQuizDoneWorker(workerCtx, js, worker.QuizDoneWorkerDeps{
 			Quizzes: quizRepo,
 			Lessons: lessonRepo,
+			Courses: courseRepo,
 			Queue:   queue,
 			Cache:   cache,
 		}, log); err != nil {

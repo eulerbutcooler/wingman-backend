@@ -59,6 +59,9 @@ func (s *ChatService) SendMessage(ctx context.Context, sessionID, userID uuid.UU
 	if err != nil {
 		return nil, err
 	}
+	if session.UserID != userID {
+		return nil, domain.ErrForbidden
+	}
 
 	courseIDs, err := s.resolveCourseIDs(ctx, session, userID)
 	if err != nil {

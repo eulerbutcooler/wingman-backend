@@ -17,6 +17,12 @@ ORDER BY order_idx ASC;
 SELECT * FROM lessons WHERE course_id = $1
 ORDER BY order_idx ASC;
 
+-- name: ListLessonTopicsByCourse :many
+SELECT t.* FROM lesson_topics t
+JOIN lessons l ON l.id = t.lesson_id
+WHERE l.course_id = $1
+ORDER BY t.lesson_id ASC, t.order_index ASC;
+
 -- name: GetMaterialsLesson :one
 SELECT * FROM lessons
 WHERE course_id = $1 AND order_idx = -1

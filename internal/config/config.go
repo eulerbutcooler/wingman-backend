@@ -1,8 +1,10 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/spf13/viper"
@@ -125,7 +127,31 @@ func Load() (*Config, error) {
 	envOrDefaultDuration(&cfg.JWT.JWTRefreshTTL, "JWT_REFRESH_TTL", 168*time.Hour)
 	envOrDefault(&cfg.Log.Level, "LOG_LEVEL", "debug")
 
+	if err := validateJWTConfig(cfg.JWT); err != nil {
+		return nil, err
+	}
+
 	return &cfg, nil
+}
+
+func validateJWTConfig(cfg JWTConfig) error {
+	if len(cfg.JWTAccessSecret) < 32 {
+		return fmt.Errorf("JWT_ACCESS_SECRET must be at least 32 characters")
+	}
+	if len(cfg.JWTRefreshSecret) < 32 {
+		return fmt.Errorf("JWT_REFRESH_SECRET must be at least 32 characters")
+	}
+	if cfg.JWTAccessSecret == cfg.JWTRefreshSecret {
+		return fmt.Errorf("JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must differ")
+	}
+	if strings.Contains(strings.ToLower(cfg.JWTAccessSecret), "changeme") ||
+		strings.Contains(strings.ToLower(cfg.JWTRefreshSecret), "changeme") {
+		return fmt.Errorf("JWT secrets still contain the changeme placeholder")
+	}
+	if cfg.JWTAccessTTL <= 0 || cfg.JWTRefreshTTL <= 0 {
+		return fmt.Errorf("JWT token TTLs must be positive")
+	}
+	return nil
 }
 
 // envOrDefault sets *dst from os env if *dst is still zero-valued.

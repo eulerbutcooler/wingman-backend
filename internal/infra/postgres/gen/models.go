@@ -20,13 +20,14 @@ type Answer struct {
 }
 
 type Attempt struct {
-	ID        uuid.UUID          `json:"id"`
-	QuizID    uuid.UUID          `json:"quiz_id"`
-	UserID    uuid.UUID          `json:"user_id"`
-	Score     float64            `json:"score"`
-	Total     int32              `json:"total"`
-	StartedAt time.Time          `json:"started_at"`
-	EndedAt   pgtype.Timestamptz `json:"ended_at"`
+	ID          uuid.UUID          `json:"id"`
+	QuizID      uuid.UUID          `json:"quiz_id"`
+	UserID      uuid.UUID          `json:"user_id"`
+	Score       float64            `json:"score"`
+	Total       int32              `json:"total"`
+	StartedAt   time.Time          `json:"started_at"`
+	EndedAt     pgtype.Timestamptz `json:"ended_at"`
+	QuestionIds []byte             `json:"question_ids"`
 }
 
 type ChatMessage struct {
@@ -48,15 +49,16 @@ type ChatSession struct {
 }
 
 type Course struct {
-	ID           uuid.UUID `json:"id"`
-	Title        string    `json:"title"`
-	Description  string    `json:"description"`
-	Rank         string    `json:"rank"`
-	InstructorID uuid.UUID `json:"instructor_id"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
-	Published    bool      `json:"published"`
-	ThumbnailKey string    `json:"thumbnail_key"`
+	ID             uuid.UUID `json:"id"`
+	Title          string    `json:"title"`
+	Description    string    `json:"description"`
+	Rank           string    `json:"rank"`
+	InstructorID   uuid.UUID `json:"instructor_id"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+	Published      bool      `json:"published"`
+	ThumbnailKey   string    `json:"thumbnail_key"`
+	PublishPending bool      `json:"publish_pending"`
 }
 
 type CourseSyllabus struct {
@@ -139,6 +141,7 @@ type Quiz struct {
 	CreatedAt  time.Time   `json:"created_at"`
 	UpdatedAt  time.Time   `json:"updated_at"`
 	LessonID   pgtype.UUID `json:"lesson_id"`
+	IsCurrent  bool        `json:"is_current"`
 }
 
 type User struct {

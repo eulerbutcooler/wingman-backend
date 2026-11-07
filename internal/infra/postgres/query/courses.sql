@@ -24,7 +24,15 @@ RETURNING *;
 UPDATE courses SET thumbnail_key = $2, updated_at = now() WHERE id = $1;
 
 -- name: PublishCourse :exec
-UPDATE courses SET published = true, updated_at = now() WHERE id = $1;
+UPDATE courses SET published = true, publish_pending = false, updated_at = now() WHERE id = $1;
+
+-- name: SetCoursePublishPending :exec
+UPDATE courses SET publish_pending = $2, updated_at = now() WHERE id = $1;
+
+-- name: PublishCourseIfPending :exec
+UPDATE courses
+SET published = true, publish_pending = false, updated_at = now()
+WHERE id = $1 AND publish_pending;
 
 -- name: DeleteCourse :exec
 DELETE FROM courses WHERE id = $1;

@@ -39,7 +39,7 @@ func (r *ProgressRepo) GetCourseProgress(ctx context.Context, userID, courseID u
 		UserID:   userID,
 		CourseID: courseID,
 	})
-	
+
 	for _, lp := range lessonProg {
 		prog := &domain.LessonProg{
 			IsCompleted: lp.IsCompleted,

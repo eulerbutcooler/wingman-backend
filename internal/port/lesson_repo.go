@@ -32,5 +32,6 @@ type LessonRepository interface {
 	) (*domain.Lesson, error)
 	CreateTopics(ctx context.Context, lessonID uuid.UUID, topics []domain.LessonTopic) error
 	ListTopicsByLesson(ctx context.Context, lessonID uuid.UUID) ([]domain.LessonTopic, error)
+	ListTopicsByCourse(ctx context.Context, courseID uuid.UUID) ([]domain.LessonTopic, error)
 	Delete(ctx context.Context, id uuid.UUID) error
 }

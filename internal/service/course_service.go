@@ -241,38 +241,36 @@ func (s *CourseService) generateContent(
 		return domain.ErrForbidden
 	}
 
-	if publish && !course.Published {
-		if err := s.courses.Publish(ctx, courseID); err != nil {
-			return err
+	existing, err := s.quizzes.ListQuizzesByCourse(ctx, courseID)
+	if err != nil {
+		return err
+	}
+	for _, quiz := range existing {
+		if quiz.Status == domain.QuizGenerating {
+			return fmt.Errorf(
+				"%w: content generation is already running",
+				domain.ErrConflict,
+			)
 		}
 	}
 
-	if !publish {
-		existing, err := s.quizzes.ListQuizzesByCourse(ctx, courseID)
-		if err != nil {
-			return err
-		}
-		for _, quiz := range existing {
-			if quiz.Status == domain.QuizGenerating {
-				return fmt.Errorf(
-					"%w: content generation is already running",
-					domain.ErrConflict,
-				)
-			}
-		}
-	}
-
-	// Delete old quizzes and regenerate.
-	if err := s.quizzes.DeleteQuizzesByCourse(ctx, courseID); err != nil {
-		return fmt.Errorf("delete quizzes: %w", err)
-	}
-
+	// Validate before changing any state. A failed finalize must not leave the
+	// course published or its quiz history archived.
 	lessons, err := s.lessons.ListByCourse(ctx, courseID)
 	if err != nil {
 		return fmt.Errorf("list lessons: %w", err)
 	}
 	if len(lessons) == 0 {
 		return fmt.Errorf("course must have at least one lesson to generate content")
+	}
+
+	// Archive, do not delete, old quizzes. Attempts and answers remain linked
+	// to their original quiz rows, so regeneration cannot destroy history.
+	if err := s.quizzes.ArchiveCourseQuizzes(ctx, courseID); err != nil {
+		return fmt.Errorf("archive quizzes: %w", err)
+	}
+	if err := s.courses.SetPublishPending(ctx, courseID, publish); err != nil {
+		return fmt.Errorf("set publish pending: %w", err)
 	}
 
 	// The master syllabus is the preferred topic source. If it is ready, its
@@ -335,6 +333,7 @@ func (s *CourseService) generateContent(
 			LessonID:   &lessonID,
 			Difficulty: domain.DifficultyMedium,
 			Status:     domain.QuizGenerating,
+			IsCurrent:  true,
 		}
 		if err := s.quizzes.CreateQuiz(ctx, quiz); err != nil {
 			return fmt.Errorf("create lesson quiz %s: %w", lesson.ID, err)
@@ -361,16 +360,24 @@ func (s *CourseService) generateContent(
 		lessonQuizzesQueued++
 	}
 
-	// If no lesson quizzes were queued (because no lesson had a DOCX file),
-	// trigger the course quizzes immediately.
+	// If no lesson quizzes were queued there is no async saga to wait for.
+	// Create the course-level rows and publish immediately when requested.
 	if lessonQuizzesQueued == 0 {
 		for _, diff := range []domain.Difficulty{domain.DifficultyMedium, domain.DifficultyHard} {
 			q := &domain.Quiz{
 				CourseID:   courseID,
 				Difficulty: diff,
 				Status:     domain.QuizReady,
+				IsCurrent:  true,
 			}
-			_ = s.quizzes.CreateQuiz(ctx, q)
+			if err := s.quizzes.CreateQuiz(ctx, q); err != nil {
+				return fmt.Errorf("create course quiz: %w", err)
+			}
+		}
+		if publish {
+			if err := s.courses.Publish(ctx, courseID); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -543,6 +550,70 @@ func (s *CourseService) ListLessons(ctx context.Context, courseID uuid.UUID) ([]
 
 func (s *CourseService) ListLessonTopics(ctx context.Context, lessonID uuid.UUID) ([]domain.LessonTopic, error) {
 	return s.lessons.ListTopicsByLesson(ctx, lessonID)
+}
+
+// LessonContent is the course-player payload for one lesson. Returning all
+// lessons in one response avoids the 2N per-lesson request fan-out that used
+// to trip the API rate limiter and make the learn page slow.
+type LessonContent struct {
+	domain.Lesson
+	Files  []domain.FileAsset   `json:"files"`
+	Topics []domain.LessonTopic `json:"topics"`
+	Quiz   *domain.Quiz         `json:"quiz"`
+}
+
+func (s *CourseService) GetCourseContent(ctx context.Context, courseID uuid.UUID) ([]LessonContent, error) {
+	lessons, err := s.lessons.ListByCourse(ctx, courseID)
+	if err != nil {
+		return nil, err
+	}
+	files, err := s.files.ListByCourse(ctx, courseID)
+	if err != nil {
+		return nil, err
+	}
+	topics, err := s.lessons.ListTopicsByCourse(ctx, courseID)
+	if err != nil {
+		return nil, err
+	}
+	quizzes, err := s.quizzes.ListQuizzesByCourse(ctx, courseID)
+	if err != nil {
+		return nil, err
+	}
+
+	filesByLesson := make(map[uuid.UUID][]domain.FileAsset)
+	for _, f := range files {
+		filesByLesson[f.LessonID] = append(filesByLesson[f.LessonID], f)
+	}
+	topicsByLesson := make(map[uuid.UUID][]domain.LessonTopic)
+	for _, t := range topics {
+		topicsByLesson[t.LessonID] = append(topicsByLesson[t.LessonID], t)
+	}
+	quizByLesson := make(map[uuid.UUID]*domain.Quiz)
+	for i := range quizzes {
+		q := &quizzes[i]
+		if q.LessonID != nil {
+			quizByLesson[*q.LessonID] = q
+		}
+	}
+
+	content := make([]LessonContent, 0, len(lessons))
+	for _, lesson := range lessons {
+		files := filesByLesson[lesson.ID]
+		if files == nil {
+			files = []domain.FileAsset{}
+		}
+		lessonTopics := topicsByLesson[lesson.ID]
+		if lessonTopics == nil {
+			lessonTopics = []domain.LessonTopic{}
+		}
+		content = append(content, LessonContent{
+			Lesson: lesson,
+			Files:  files,
+			Topics: lessonTopics,
+			Quiz:   quizByLesson[lesson.ID],
+		})
+	}
+	return content, nil
 }
 
 func (s *CourseService) UpdateLesson(ctx context.Context, lessonID, instructorID uuid.UUID, title string, orderIdx int) (*domain.Lesson, error) {
