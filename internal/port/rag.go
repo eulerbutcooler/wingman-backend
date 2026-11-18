@@ -106,6 +106,10 @@ type CitationItem struct {
 	FileName string   `json:"file_name"`
 	FileID   string   `json:"file_id"`
 	Score    *float64 `json:"score,omitempty"`
+	Kind     string   `json:"kind,omitempty"`
+	FigureID string   `json:"figure_id,omitempty"`
+	Caption  string   `json:"caption,omitempty"`
+	URL      string   `json:"url,omitempty"`
 }
 
 type GradeRequest struct {
