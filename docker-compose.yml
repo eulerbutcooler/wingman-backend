@@ -9,7 +9,7 @@ services:
 
     # Swapped MinIO for SeaweedFS (Full Free Open Source S3 Alternative)
   minio:
-    image: chrislusf/seaweedfs:latest
+    image: chrislusf/seaweedfs:4.50
     ports:
       - "9000:8333" # S3 API endpoint maps to your application's 9000 port
       - "9001:9001" # Web Console maps to port 9001
