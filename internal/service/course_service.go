@@ -31,11 +31,12 @@ func NewCourseService(courses port.CourseRepository, lessons port.LessonReposito
 	return &CourseService{courses: courses, lessons: lessons, quizzes: quizzes, files: files, syllabus: syllabus, queue: queue, cache: cache, storage: storage, ragClient: ragClient}
 }
 
-func (s *CourseService) Create(ctx context.Context, title, desc, rank string, instructorID uuid.UUID) (*domain.Course, error) {
+func (s *CourseService) Create(ctx context.Context, title, desc, rank string, instructorID uuid.UUID, branches []string) (*domain.Course, error) {
 	course := &domain.Course{
 		Title:        title,
 		Description:  desc,
 		Rank:         rank,
+		Branches:     branches,
 		InstructorID: instructorID,
 		Published:    false,
 	}
@@ -132,7 +133,7 @@ func (s *CourseService) ListByInstructor(ctx context.Context, instructorID uuid.
 	return courses, nil
 }
 
-func (s *CourseService) Update(ctx context.Context, courseID, instructorID uuid.UUID, title, desc, rank string) (*domain.Course, error) {
+func (s *CourseService) Update(ctx context.Context, courseID, instructorID uuid.UUID, title, desc, rank string, branches []string) (*domain.Course, error) {
 	course, err := s.courses.GetByID(ctx, courseID)
 	if err != nil {
 		return nil, err
@@ -145,6 +146,7 @@ func (s *CourseService) Update(ctx context.Context, courseID, instructorID uuid.
 	course.Title = title
 	course.Description = desc
 	course.Rank = rank
+	course.Branches = branches
 	if err := s.courses.Update(ctx, course); err != nil {
 		return nil, err
 	}

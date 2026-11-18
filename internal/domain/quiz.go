@@ -61,6 +61,7 @@ type Question struct {
 	Explanation string       `json:"explanation,omitempty"`
 	Difficulty  string       `json:"difficulty,omitempty"`
 	TopicPhrase string       `json:"topic_phrase,omitempty"`
+	FigureID    string       `json:"figure_id,omitempty"`
 }
 
 type TopicSlide struct {
@@ -71,6 +72,7 @@ type TopicSlide struct {
 	FormulaOrRule  string   `json:"formula_or_rule,omitempty"`
 	DiagramMermaid string   `json:"diagram_mermaid,omitempty"`
 	Warning        string   `json:"warning,omitempty"`
+	FigureID       string   `json:"figure_id,omitempty"`
 }
 
 type LessonTopic struct {

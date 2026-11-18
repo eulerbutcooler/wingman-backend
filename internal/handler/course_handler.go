@@ -18,9 +18,10 @@ type CourseHandler struct {
 }
 
 type createCourseRequest struct {
-	Title       string `json:"title"       validate:"required,min=2"`
-	Description string `json:"description" validate:"required"`
-	Rank        string `json:"rank"`
+	Title       string   `json:"title"       validate:"required,min=2"`
+	Description string   `json:"description" validate:"required"`
+	Rank        string   `json:"rank"`
+	Branches    []string `json:"branches"`
 }
 
 func (h *CourseHandler) Create(w http.ResponseWriter, r *http.Request) {
@@ -39,7 +40,7 @@ func (h *CourseHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	claims := GetClaims(r)
-	course, err := h.svc.Create(r.Context(), req.Title, req.Description, req.Rank, claims.UserID)
+	course, err := h.svc.Create(r.Context(), req.Title, req.Description, req.Rank, claims.UserID, req.Branches)
 	if err != nil {
 		apierr.WriteJSON(w, mapDomainError(err))
 		return
@@ -134,9 +135,10 @@ func (h *CourseHandler) List(w http.ResponseWriter, r *http.Request) {
 }
 
 type updateCourseRequest struct {
-	Title       string `json:"title"       validate:"required,min=2"`
-	Description string `json:"description" validate:"required"`
-	Rank        string `json:"rank"`
+	Title       string   `json:"title"       validate:"required,min=2"`
+	Description string   `json:"description" validate:"required"`
+	Rank        string   `json:"rank"`
+	Branches    []string `json:"branches"`
 }
 
 func (h *CourseHandler) Update(w http.ResponseWriter, r *http.Request) {
@@ -161,7 +163,7 @@ func (h *CourseHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 
 	claims := GetClaims(r)
-	course, err := h.svc.Update(r.Context(), id, claims.UserID, req.Title, req.Description, req.Rank)
+	course, err := h.svc.Update(r.Context(), id, claims.UserID, req.Title, req.Description, req.Rank, req.Branches)
 	if err != nil {
 		apierr.WriteJSON(w, mapDomainError(err))
 		return

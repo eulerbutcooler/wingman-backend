@@ -12,9 +12,9 @@ import (
 )
 
 const createCourse = `-- name: CreateCourse :one
-INSERT INTO courses (title, description, rank, instructor_id, published)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING id, title, description, rank, instructor_id, created_at, updated_at, published, thumbnail_key, publish_pending
+INSERT INTO courses (title, description, rank, instructor_id, published, branches)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING id, title, description, rank, instructor_id, created_at, updated_at, published, thumbnail_key, publish_pending, branches
 `
 
 type CreateCourseParams struct {
@@ -23,6 +23,7 @@ type CreateCourseParams struct {
 	Rank         string    `json:"rank"`
 	InstructorID uuid.UUID `json:"instructor_id"`
 	Published    bool      `json:"published"`
+	Branches     []string  `json:"branches"`
 }
 
 func (q *Queries) CreateCourse(ctx context.Context, arg CreateCourseParams) (Course, error) {
@@ -32,6 +33,7 @@ func (q *Queries) CreateCourse(ctx context.Context, arg CreateCourseParams) (Cou
 		arg.Rank,
 		arg.InstructorID,
 		arg.Published,
+		arg.Branches,
 	)
 	var i Course
 	err := row.Scan(
@@ -45,6 +47,7 @@ func (q *Queries) CreateCourse(ctx context.Context, arg CreateCourseParams) (Cou
 		&i.Published,
 		&i.ThumbnailKey,
 		&i.PublishPending,
+		&i.Branches,
 	)
 	return i, err
 }
@@ -59,7 +62,7 @@ func (q *Queries) DeleteCourse(ctx context.Context, id uuid.UUID) error {
 }
 
 const getCourseByID = `-- name: GetCourseByID :one
-SELECT id, title, description, rank, instructor_id, created_at, updated_at, published, thumbnail_key, publish_pending FROM courses WHERE id = $1
+SELECT id, title, description, rank, instructor_id, created_at, updated_at, published, thumbnail_key, publish_pending, branches FROM courses WHERE id = $1
 `
 
 func (q *Queries) GetCourseByID(ctx context.Context, id uuid.UUID) (Course, error) {
@@ -76,12 +79,13 @@ func (q *Queries) GetCourseByID(ctx context.Context, id uuid.UUID) (Course, erro
 		&i.Published,
 		&i.ThumbnailKey,
 		&i.PublishPending,
+		&i.Branches,
 	)
 	return i, err
 }
 
 const listCoursesByInstructor = `-- name: ListCoursesByInstructor :many
-SELECT id, title, description, rank, instructor_id, created_at, updated_at, published, thumbnail_key, publish_pending FROM courses WHERE instructor_id = $1
+SELECT id, title, description, rank, instructor_id, created_at, updated_at, published, thumbnail_key, publish_pending, branches FROM courses WHERE instructor_id = $1
 ORDER BY created_at DESC
 `
 
@@ -105,6 +109,7 @@ func (q *Queries) ListCoursesByInstructor(ctx context.Context, instructorID uuid
 			&i.Published,
 			&i.ThumbnailKey,
 			&i.PublishPending,
+			&i.Branches,
 		); err != nil {
 			return nil, err
 		}
@@ -117,7 +122,7 @@ func (q *Queries) ListCoursesByInstructor(ctx context.Context, instructorID uuid
 }
 
 const listCoursesByRank = `-- name: ListCoursesByRank :many
-SELECT id, title, description, rank, instructor_id, created_at, updated_at, published, thumbnail_key, publish_pending FROM courses WHERE rank = $1 AND published = true
+SELECT id, title, description, rank, instructor_id, created_at, updated_at, published, thumbnail_key, publish_pending, branches FROM courses WHERE rank = $1 AND published = true
 ORDER BY created_at DESC
 `
 
@@ -141,6 +146,7 @@ func (q *Queries) ListCoursesByRank(ctx context.Context, rank string) ([]Course,
 			&i.Published,
 			&i.ThumbnailKey,
 			&i.PublishPending,
+			&i.Branches,
 		); err != nil {
 			return nil, err
 		}
@@ -188,9 +194,9 @@ func (q *Queries) SetCoursePublishPending(ctx context.Context, arg SetCoursePubl
 
 const updateCourse = `-- name: UpdateCourse :one
 UPDATE courses
-SET title = $2, description = $3, rank = $4, published = $5, updated_at = now()
+SET title = $2, description = $3, rank = $4, published = $5, branches = $6, updated_at = now()
 WHERE id = $1
-RETURNING id, title, description, rank, instructor_id, created_at, updated_at, published, thumbnail_key, publish_pending
+RETURNING id, title, description, rank, instructor_id, created_at, updated_at, published, thumbnail_key, publish_pending, branches
 `
 
 type UpdateCourseParams struct {
@@ -199,6 +205,7 @@ type UpdateCourseParams struct {
 	Description string    `json:"description"`
 	Rank        string    `json:"rank"`
 	Published   bool      `json:"published"`
+	Branches    []string  `json:"branches"`
 }
 
 func (q *Queries) UpdateCourse(ctx context.Context, arg UpdateCourseParams) (Course, error) {
@@ -208,6 +215,7 @@ func (q *Queries) UpdateCourse(ctx context.Context, arg UpdateCourseParams) (Cou
 		arg.Description,
 		arg.Rank,
 		arg.Published,
+		arg.Branches,
 	)
 	var i Course
 	err := row.Scan(
@@ -221,6 +229,7 @@ func (q *Queries) UpdateCourse(ctx context.Context, arg UpdateCourseParams) (Cou
 		&i.Published,
 		&i.ThumbnailKey,
 		&i.PublishPending,
+		&i.Branches,
 	)
 	return i, err
 }

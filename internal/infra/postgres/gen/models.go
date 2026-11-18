@@ -59,6 +59,7 @@ type Course struct {
 	Published      bool      `json:"published"`
 	ThumbnailKey   string    `json:"thumbnail_key"`
 	PublishPending bool      `json:"publish_pending"`
+	Branches       []string  `json:"branches"`
 }
 
 type CourseSyllabus struct {
@@ -82,6 +83,23 @@ type Event struct {
 	Type      string      `json:"type"`
 	Metadata  []byte      `json:"metadata"`
 	CreatedAt time.Time   `json:"created_at"`
+}
+
+type Figure struct {
+	ID           uuid.UUID   `json:"id"`
+	CourseID     uuid.UUID   `json:"course_id"`
+	LessonID     pgtype.UUID `json:"lesson_id"`
+	FileID       uuid.UUID   `json:"file_id"`
+	PageNo       pgtype.Int4 `json:"page_no"`
+	Bbox         []byte      `json:"bbox"`
+	ObjectKey    string      `json:"object_key"`
+	Sha256       string      `json:"sha256"`
+	Width        pgtype.Int4 `json:"width"`
+	Height       pgtype.Int4 `json:"height"`
+	Caption      pgtype.Text `json:"caption"`
+	CaptionModel pgtype.Text `json:"caption_model"`
+	CreatedAt    time.Time   `json:"created_at"`
+	UpdatedAt    time.Time   `json:"updated_at"`
 }
 
 type File struct {

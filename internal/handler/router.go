@@ -24,6 +24,7 @@ func NewRouter(
 	quizH *QuizHandler,
 	syllabusH *SyllabusHandler,
 	lessonPlanH *LessonPlanHandler,
+	figureH *FigureHandler,
 	progressH *ProgressHandler,
 	chatH *ChatHandler,
 	analytH *AnalyticsHandler,
@@ -80,6 +81,7 @@ func NewRouter(
 		r.Get("/api/v1/courses/{courseId}", courseH.Get)
 		r.Get("/api/v1/courses/{courseId}/content", courseH.GetContent)
 		r.Get("/api/v1/courses/{courseId}/materials", courseH.ListMaterials)
+		r.Get("/api/v1/courses/{courseId}/figures", figureH.ListByCourse)
 		r.Get("/api/v1/courses/{courseId}/syllabus", syllabusH.Get)
 		r.Get("/api/v1/courses/{courseId}/lessons", lessonH.List)
 		r.Get("/api/v1/lessons/{lessonId}/topics", lessonH.ListTopics)

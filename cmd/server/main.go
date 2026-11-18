@@ -79,6 +79,7 @@ func main() {
 	chatRepo := postgres.NewChatRepo(pool)
 	analyticsRepo := postgres.NewAnalyticsRepo(pool)
 	progressRepo := postgres.NewProgressRepo(gen.New(pool))
+	figureRepo := postgres.NewFigureRepo(pool)
 
 	// Infra adapters
 	storage := minioinfra.NewStorage(minioClient, cfg.MinIO.MinIOBucket)
@@ -130,6 +131,7 @@ func main() {
 	go lessonPlanSvc.ResumeBacklog(context.Background())
 	analyticsSvc := service.NewAnalyticsService(analyticsRepo)
 	progressSvc := service.NewProgressService(progressRepo, lessonRepo, courseRepo)
+	figureSvc := service.NewFigureService(figureRepo, storage)
 
 	// Handlers
 	userH := handler.NewUserHandler(userSvc)
@@ -143,8 +145,9 @@ func main() {
 	analytH := handler.NewAnalyticsHandler(analyticsSvc)
 	healthH := handler.NewHealthHandler()
 	progressH := handler.NewProgressHandler(progressSvc)
+	figureH := handler.NewFigureHandler(figureSvc, courseSvc)
 
-	router := handler.NewRouter(userH, courseH, lessonH, fileH, quizH, syllabusH, lessonPlanH, progressH, chatH, analytH, healthH, tusH, rateLimiter, cfg, log)
+	router := handler.NewRouter(userH, courseH, lessonH, fileH, quizH, syllabusH, lessonPlanH, figureH, progressH, chatH, analytH, healthH, tusH, rateLimiter, cfg, log)
 
 	// Workers
 	workerCtx, workerCancel := context.WithCancel(ctx)

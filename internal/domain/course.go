@@ -11,6 +11,10 @@ type Course struct {
 	Title          string    `json:"title"`
 	Description    string    `json:"description"`
 	Rank           string    `json:"rank"`
+	// Branches lists every specialization catalogue this subject appears in
+	// (aeo, alo, avr_al, avr_ae, avr_aw, avr_ar). A shared subject is stored
+	// once and shown in each of them.
+	Branches       []string  `json:"branches"`
 	InstructorID   uuid.UUID `json:"instructor_id"`
 	Published      bool      `json:"published"`
 	PublishPending bool      `json:"publish_pending,omitempty"`

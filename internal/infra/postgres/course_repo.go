@@ -28,6 +28,7 @@ func (r *courseRepo) Create(ctx context.Context, course *domain.Course) error {
 		Rank:         course.Rank,
 		InstructorID: course.InstructorID,
 		Published:    course.Published,
+		Branches:     normalizeBranches(course.Branches),
 	})
 	if err != nil {
 		return err
@@ -50,7 +51,7 @@ func (r *courseRepo) GetByID(ctx context.Context, id uuid.UUID) (*domain.Course,
 }
 
 func (r *courseRepo) ListAll(ctx context.Context) ([]domain.Course, error) {
-	rows, err := r.pool.Query(ctx, "SELECT id, title, description, rank, instructor_id, published, publish_pending, thumbnail_key, created_at, updated_at FROM courses ORDER BY created_at DESC")
+	rows, err := r.pool.Query(ctx, "SELECT id, title, description, rank, instructor_id, published, publish_pending, thumbnail_key, created_at, updated_at, branches FROM courses ORDER BY created_at DESC")
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +60,7 @@ func (r *courseRepo) ListAll(ctx context.Context) ([]domain.Course, error) {
 	courses := []domain.Course{}
 	for rows.Next() {
 		var c gen.Course
-		if err := rows.Scan(&c.ID, &c.Title, &c.Description, &c.Rank, &c.InstructorID, &c.Published, &c.PublishPending, &c.ThumbnailKey, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		if err := rows.Scan(&c.ID, &c.Title, &c.Description, &c.Rank, &c.InstructorID, &c.Published, &c.PublishPending, &c.ThumbnailKey, &c.CreatedAt, &c.UpdatedAt, &c.Branches); err != nil {
 			return nil, err
 		}
 		courses = append(courses, *toDomainCourse(c))
@@ -98,6 +99,7 @@ func (r *courseRepo) Update(ctx context.Context, course *domain.Course) error {
 		Description: course.Description,
 		Rank:        course.Rank,
 		Published:   course.Published,
+		Branches:    normalizeBranches(course.Branches),
 	})
 	if err != nil {
 		return err
@@ -138,6 +140,7 @@ func toDomainCourse(course gen.Course) *domain.Course {
 		Title:          course.Title,
 		Description:    course.Description,
 		Rank:           course.Rank,
+		Branches:       course.Branches,
 		InstructorID:   course.InstructorID,
 		Published:      course.Published,
 		PublishPending: course.PublishPending,
@@ -145,4 +148,13 @@ func toDomainCourse(course gen.Course) *domain.Course {
 		CreatedAt:      course.CreatedAt,
 		UpdatedAt:      course.UpdatedAt,
 	}
+}
+
+// normalizeBranches keeps the NOT NULL text[] column valid: pgx encodes a nil
+// slice as NULL, which the column rejects.
+func normalizeBranches(branches []string) []string {
+	if branches == nil {
+		return []string{}
+	}
+	return branches
 }
