@@ -22,11 +22,11 @@ import (
 var lessonExamQuestionCount = func() int {
 	raw := strings.TrimSpace(os.Getenv("LESSON_EXAM_QUESTION_COUNT"))
 	if raw == "" {
-		return 3
+		return 5
 	}
 	value, err := strconv.Atoi(raw)
 	if err != nil || value < 1 {
-		return 3
+		return 5
 	}
 	return value
 }()
