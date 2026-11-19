@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,6 +15,21 @@ import (
 	"github.com/Amanyd/backend/internal/port"
 	"github.com/google/uuid"
 )
+
+// lessonExamQuestionCount is the minimum number of questions served for a
+// lesson examination. One question per topic is always included for coverage;
+// the rest are filled with medium/hard questions.
+var lessonExamQuestionCount = func() int {
+	raw := strings.TrimSpace(os.Getenv("LESSON_EXAM_QUESTION_COUNT"))
+	if raw == "" {
+		return 3
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil || value < 1 {
+		return 3
+	}
+	return value
+}()
 
 type QuizService struct {
 	quizzes port.QuizRepository
@@ -111,7 +128,7 @@ func (s *QuizService) GetQuiz(
 	if len(questions) == 0 {
 		if quiz.LessonID != nil {
 			// Lesson quiz: 1 easy question per topic from the question bank
-			questions, err = s.quizzes.SampleQuestionsByQuiz(ctx, quizID, 0)
+			questions, err = s.quizzes.SampleQuestionsByQuiz(ctx, quizID, lessonExamQuestionCount)
 		} else {
 			// Course exam: sample a bounded set matching difficulty (medium for basic, hard for advanced)
 			questions, err = s.quizzes.SampleQuestionsByCourse(ctx, quiz.CourseID, quiz.Difficulty, courseExamQuestionCount)
@@ -186,7 +203,7 @@ func (s *QuizService) StartAttempt(ctx context.Context, quizID, userID uuid.UUID
 
 	var sampled []domain.Question
 	if quiz.LessonID != nil {
-		sampled, err = s.quizzes.SampleQuestionsByQuiz(ctx, quizID, 0)
+		sampled, err = s.quizzes.SampleQuestionsByQuiz(ctx, quizID, lessonExamQuestionCount)
 	} else {
 		sampled, err = s.quizzes.SampleQuestionsByCourse(ctx, quiz.CourseID, quiz.Difficulty, courseExamQuestionCount)
 	}

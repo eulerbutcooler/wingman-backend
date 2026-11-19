@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand"
 
 	"github.com/Amanyd/backend/internal/domain"
 	"github.com/Amanyd/backend/internal/infra/postgres/gen"
@@ -245,17 +246,19 @@ func (r *quizRepo) ListQuestionsByCourse(
 }
 
 func (r *quizRepo) SampleQuestionsByQuiz(ctx context.Context, quizID uuid.UUID, limit int) ([]domain.Question, error) {
-	// Pick 1 easy question per topic from the question bank.
-	// If limit > 0, cap the total questions returned; otherwise return 1 per topic for all topics.
-	limitClause := ""
-	if limit > 0 {
-		limitClause = fmt.Sprintf("LIMIT %d", limit)
+	// Lesson examinations: one question per topic guarantees coverage, then
+	// fill up to the requested count with medium/hard questions so a
+	// single-topic lesson still gets a real exam instead of one question.
+	target := limit
+	if target <= 0 {
+		target = 3
 	}
-	query := fmt.Sprintf(`
+
+	rows, err := r.pool.Query(ctx, `
 		WITH ranked AS (
 			SELECT id, quiz_id, type, question, choices, answer, order_idx, explanation, difficulty, topic_phrase,
 			       ROW_NUMBER() OVER (
-			           PARTITION BY COALESCE(NULLIF(topic_phrase, ''), id::text)
+			           PARTITION BY COALESCE(NULLIF(topic_phrase, ''), 'unassigned')
 			           ORDER BY (CASE WHEN difficulty = 'easy' THEN 0 WHEN difficulty = 'medium' THEN 1 ELSE 2 END), RANDOM()
 			       ) as rn
 			FROM questions
@@ -264,17 +267,44 @@ func (r *quizRepo) SampleQuestionsByQuiz(ctx context.Context, quizID uuid.UUID, 
 		SELECT id, quiz_id, type, question, choices, answer, order_idx, explanation, difficulty, topic_phrase
 		FROM ranked
 		WHERE rn = 1
-		ORDER BY RANDOM()
-		%s
-	`, limitClause)
-
-	rows, err := r.pool.Query(ctx, query, quizID)
+	`, quizID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	selected, err := r.scanQuestions(rows)
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
 
-	return r.scanQuestions(rows)
+	if len(selected) < target {
+		exclude := make([]uuid.UUID, len(selected))
+		for index, question := range selected {
+			exclude[index] = question.ID
+		}
+
+		extraRows, err := r.pool.Query(ctx, `
+			SELECT id, quiz_id, type, question, choices, answer, order_idx, explanation, difficulty, topic_phrase
+			FROM questions
+			WHERE quiz_id = $1 AND NOT (id = ANY($2::uuid[]))
+			ORDER BY (CASE difficulty WHEN 'medium' THEN 0 WHEN 'hard' THEN 1 ELSE 2 END), RANDOM()
+			LIMIT $3
+		`, quizID, exclude, target-len(selected))
+		if err != nil {
+			return nil, err
+		}
+		extra, err := r.scanQuestions(extraRows)
+		extraRows.Close()
+		if err != nil {
+			return nil, err
+		}
+		selected = append(selected, extra...)
+	}
+
+	rand.Shuffle(len(selected), func(i, j int) {
+		selected[i], selected[j] = selected[j], selected[i]
+	})
+	return selected, nil
 }
 
 func (r *quizRepo) SampleQuestionsByCourse(ctx context.Context, courseID uuid.UUID, difficulty domain.Difficulty, limit int) ([]domain.Question, error) {
