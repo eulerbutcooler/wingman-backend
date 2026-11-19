@@ -124,6 +124,23 @@ func NewTUSHandler(cfg config.MinIOConfig, deps TUSDeps, logger *zap.Logger) (*h
 					handler.NewError("ERR_INVALID_FILE_TYPE", "unsupported file type", 400)
 			}
 
+			// Refuse a second copy of the same file in one course. Retrieval is
+			// course-scoped, so a reference document only needs to exist once;
+			// re-uploading it would duplicate chunks, figures and ingest work.
+			existing, err := deps.Files.ListByCourse(hook.Context, course.ID)
+			if err == nil {
+				for _, file := range existing {
+					if strings.EqualFold(strings.TrimSpace(file.FileName), fileName) {
+						return handler.HTTPResponse{}, handler.FileInfoChanges{},
+							handler.NewError(
+								"ERR_DUPLICATE_FILE",
+								fmt.Sprintf("a file named %q already exists in this course; delete it before uploading again", fileName),
+								409,
+							)
+					}
+				}
+			}
+
 			return handler.HTTPResponse{}, handler.FileInfoChanges{
 				MetaData: handler.MetaData{
 					"lesson_id":     lessonID.String(),
