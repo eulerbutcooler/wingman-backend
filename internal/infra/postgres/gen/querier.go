@@ -14,6 +14,7 @@ type Querier interface {
 	AllFilesReadyForCourse(ctx context.Context, courseID uuid.UUID) (bool, error)
 	ArchiveCourseQuizzes(ctx context.Context, courseID uuid.UUID) error
 	ArchiveQuiz(ctx context.Context, id uuid.UUID) error
+	AssociateCourse(ctx context.Context, arg AssociateCourseParams) error
 	CountCompletedAttemptsByQuizAndUser(ctx context.Context, arg CountCompletedAttemptsByQuizAndUserParams) (int64, error)
 	CreateAnswer(ctx context.Context, arg CreateAnswerParams) (Answer, error)
 	CreateAttempt(ctx context.Context, arg CreateAttemptParams) (Attempt, error)
@@ -31,6 +32,7 @@ type Querier interface {
 	DeleteLesson(ctx context.Context, id uuid.UUID) error
 	DeleteQuestionsByQuiz(ctx context.Context, quizID uuid.UUID) error
 	DeleteQuizzesByCourse(ctx context.Context, courseID uuid.UUID) error
+	DisassociateCourse(ctx context.Context, arg DisassociateCourseParams) error
 	GetActiveAttemptByQuizAndUser(ctx context.Context, arg GetActiveAttemptByQuizAndUserParams) (Attempt, error)
 	GetAttemptByID(ctx context.Context, id uuid.UUID) (Attempt, error)
 	GetChatSessionByID(ctx context.Context, id uuid.UUID) (ChatSession, error)
@@ -51,17 +53,20 @@ type Querier interface {
 	GetStudentScores(ctx context.Context, courseID uuid.UUID) ([]GetStudentScoresRow, error)
 	GetUserByEnrollmentID(ctx context.Context, enrollmentID string) (User, error)
 	GetUserByID(ctx context.Context, id uuid.UUID) (User, error)
+	IsCourseAssociated(ctx context.Context, arg IsCourseAssociatedParams) (bool, error)
 	ListAllLessonsByCourse(ctx context.Context, courseID uuid.UUID) ([]Lesson, error)
 	ListAnswersByAttempt(ctx context.Context, attemptID uuid.UUID) ([]Answer, error)
 	ListChatSessionsByUser(ctx context.Context, userID uuid.UUID) ([]ChatSession, error)
 	ListCoursesByInstructor(ctx context.Context, instructorID uuid.UUID) ([]Course, error)
 	ListCoursesByRank(ctx context.Context, rank string) ([]Course, error)
+	ListCoursesForInstructor(ctx context.Context, userID uuid.UUID) ([]ListCoursesForInstructorRow, error)
 	ListFiguresByCourse(ctx context.Context, courseID uuid.UUID) ([]Figure, error)
 	ListFilesByCourse(ctx context.Context, courseID uuid.UUID) ([]File, error)
 	ListFilesByLesson(ctx context.Context, lessonID uuid.UUID) ([]File, error)
 	ListLessonPlanBacklog(ctx context.Context) ([]ListLessonPlanBacklogRow, error)
 	ListLessonTopicsByCourse(ctx context.Context, courseID uuid.UUID) ([]LessonTopic, error)
 	ListLessonsByCourse(ctx context.Context, courseID uuid.UUID) ([]Lesson, error)
+	ListMasterCourses(ctx context.Context, userID uuid.UUID) ([]ListMasterCoursesRow, error)
 	ListMessagesBySession(ctx context.Context, arg ListMessagesBySessionParams) ([]ChatMessage, error)
 	ListQuestionsByIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]Question, error)
 	ListQuestionsByQuiz(ctx context.Context, quizID uuid.UUID) ([]Question, error)

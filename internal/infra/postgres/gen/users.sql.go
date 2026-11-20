@@ -14,7 +14,7 @@ import (
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (name, enrollment_id, rank, role, password_hash)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING id, name, enrollment_id, rank, role, password_hash, created_at, updated_at
+RETURNING id, name, enrollment_id, rank, role, password_hash, created_at, updated_at, is_master
 `
 
 type CreateUserParams struct {
@@ -43,12 +43,13 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.PasswordHash,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.IsMaster,
 	)
 	return i, err
 }
 
 const getUserByEnrollmentID = `-- name: GetUserByEnrollmentID :one
-SELECT id, name, enrollment_id, rank, role, password_hash, created_at, updated_at FROM users WHERE enrollment_id = $1
+SELECT id, name, enrollment_id, rank, role, password_hash, created_at, updated_at, is_master FROM users WHERE enrollment_id = $1
 `
 
 func (q *Queries) GetUserByEnrollmentID(ctx context.Context, enrollmentID string) (User, error) {
@@ -63,12 +64,13 @@ func (q *Queries) GetUserByEnrollmentID(ctx context.Context, enrollmentID string
 		&i.PasswordHash,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.IsMaster,
 	)
 	return i, err
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, name, enrollment_id, rank, role, password_hash, created_at, updated_at FROM users WHERE id = $1
+SELECT id, name, enrollment_id, rank, role, password_hash, created_at, updated_at, is_master FROM users WHERE id = $1
 `
 
 func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (User, error) {
@@ -83,6 +85,7 @@ func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (User, error) {
 		&i.PasswordHash,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.IsMaster,
 	)
 	return i, err
 }

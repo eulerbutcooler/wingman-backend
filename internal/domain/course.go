@@ -17,6 +17,9 @@ type Course struct {
 	Branches       []string  `json:"branches"`
 	InstructorID   uuid.UUID `json:"instructor_id"`
 	Published      bool      `json:"published"`
+	// Associated is true when the requesting instructor linked this course to
+	// their profile. Only populated by instructor-scoped list queries.
+	Associated     bool      `json:"associated,omitempty"`
 	PublishPending bool      `json:"publish_pending,omitempty"`
 	ThumbnailKey   string    `json:"thumbnail_key,omitempty"`
 	// ThumbnailURL is a short-lived presigned URL derived from ThumbnailKey.

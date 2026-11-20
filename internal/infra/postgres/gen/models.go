@@ -62,6 +62,12 @@ type Course struct {
 	Branches       []string  `json:"branches"`
 }
 
+type CourseInstructor struct {
+	CourseID  uuid.UUID `json:"course_id"`
+	UserID    uuid.UUID `json:"user_id"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 type CourseSyllabus struct {
 	CourseID    uuid.UUID   `json:"course_id"`
 	FileName    string      `json:"file_name"`
@@ -171,6 +177,7 @@ type User struct {
 	PasswordHash string    `json:"password_hash"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
+	IsMaster     bool      `json:"is_master"`
 }
 
 type UserCourseProgress struct {

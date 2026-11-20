@@ -7,9 +7,26 @@ package gen
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
+
+const associateCourse = `-- name: AssociateCourse :exec
+INSERT INTO course_instructors (course_id, user_id)
+VALUES ($1, $2)
+ON CONFLICT DO NOTHING
+`
+
+type AssociateCourseParams struct {
+	CourseID uuid.UUID `json:"course_id"`
+	UserID   uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) AssociateCourse(ctx context.Context, arg AssociateCourseParams) error {
+	_, err := q.db.Exec(ctx, associateCourse, arg.CourseID, arg.UserID)
+	return err
+}
 
 const createCourse = `-- name: CreateCourse :one
 INSERT INTO courses (title, description, rank, instructor_id, published, branches)
@@ -61,6 +78,21 @@ func (q *Queries) DeleteCourse(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
+const disassociateCourse = `-- name: DisassociateCourse :exec
+DELETE FROM course_instructors
+WHERE course_id = $1 AND user_id = $2
+`
+
+type DisassociateCourseParams struct {
+	CourseID uuid.UUID `json:"course_id"`
+	UserID   uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) DisassociateCourse(ctx context.Context, arg DisassociateCourseParams) error {
+	_, err := q.db.Exec(ctx, disassociateCourse, arg.CourseID, arg.UserID)
+	return err
+}
+
 const getCourseByID = `-- name: GetCourseByID :one
 SELECT id, title, description, rank, instructor_id, created_at, updated_at, published, thumbnail_key, publish_pending, branches FROM courses WHERE id = $1
 `
@@ -82,6 +114,25 @@ func (q *Queries) GetCourseByID(ctx context.Context, id uuid.UUID) (Course, erro
 		&i.Branches,
 	)
 	return i, err
+}
+
+const isCourseAssociated = `-- name: IsCourseAssociated :one
+SELECT EXISTS (
+    SELECT 1 FROM course_instructors
+    WHERE course_id = $1 AND user_id = $2
+) AS associated
+`
+
+type IsCourseAssociatedParams struct {
+	CourseID uuid.UUID `json:"course_id"`
+	UserID   uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) IsCourseAssociated(ctx context.Context, arg IsCourseAssociatedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, isCourseAssociated, arg.CourseID, arg.UserID)
+	var associated bool
+	err := row.Scan(&associated)
+	return associated, err
 }
 
 const listCoursesByInstructor = `-- name: ListCoursesByInstructor :many
@@ -147,6 +198,132 @@ func (q *Queries) ListCoursesByRank(ctx context.Context, rank string) ([]Course,
 			&i.ThumbnailKey,
 			&i.PublishPending,
 			&i.Branches,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCoursesForInstructor = `-- name: ListCoursesForInstructor :many
+SELECT c.id, c.title, c.description, c.rank, c.instructor_id, c.published,
+       c.publish_pending, c.thumbnail_key, c.created_at, c.updated_at, c.branches,
+       EXISTS (
+           SELECT 1 FROM course_instructors ci
+           WHERE ci.course_id = c.id AND ci.user_id = $1
+       ) AS associated
+FROM courses c
+WHERE c.published = true
+   OR c.instructor_id = $1
+   OR EXISTS (
+       SELECT 1 FROM course_instructors ci
+       WHERE ci.course_id = c.id AND ci.user_id = $1
+   )
+ORDER BY c.created_at DESC
+`
+
+type ListCoursesForInstructorRow struct {
+	ID             uuid.UUID `json:"id"`
+	Title          string    `json:"title"`
+	Description    string    `json:"description"`
+	Rank           string    `json:"rank"`
+	InstructorID   uuid.UUID `json:"instructor_id"`
+	Published      bool      `json:"published"`
+	PublishPending bool      `json:"publish_pending"`
+	ThumbnailKey   string    `json:"thumbnail_key"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+	Branches       []string  `json:"branches"`
+	Associated     bool      `json:"associated"`
+}
+
+func (q *Queries) ListCoursesForInstructor(ctx context.Context, userID uuid.UUID) ([]ListCoursesForInstructorRow, error) {
+	rows, err := q.db.Query(ctx, listCoursesForInstructor, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCoursesForInstructorRow{}
+	for rows.Next() {
+		var i ListCoursesForInstructorRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.Description,
+			&i.Rank,
+			&i.InstructorID,
+			&i.Published,
+			&i.PublishPending,
+			&i.ThumbnailKey,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Branches,
+			&i.Associated,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMasterCourses = `-- name: ListMasterCourses :many
+SELECT c.id, c.title, c.description, c.rank, c.instructor_id, c.published,
+       c.publish_pending, c.thumbnail_key, c.created_at, c.updated_at, c.branches,
+       EXISTS (
+           SELECT 1 FROM course_instructors ci
+           WHERE ci.course_id = c.id AND ci.user_id = $1
+       ) AS associated
+FROM courses c
+JOIN users u ON u.id = c.instructor_id
+WHERE u.is_master = true
+ORDER BY c.created_at DESC
+`
+
+type ListMasterCoursesRow struct {
+	ID             uuid.UUID `json:"id"`
+	Title          string    `json:"title"`
+	Description    string    `json:"description"`
+	Rank           string    `json:"rank"`
+	InstructorID   uuid.UUID `json:"instructor_id"`
+	Published      bool      `json:"published"`
+	PublishPending bool      `json:"publish_pending"`
+	ThumbnailKey   string    `json:"thumbnail_key"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+	Branches       []string  `json:"branches"`
+	Associated     bool      `json:"associated"`
+}
+
+func (q *Queries) ListMasterCourses(ctx context.Context, userID uuid.UUID) ([]ListMasterCoursesRow, error) {
+	rows, err := q.db.Query(ctx, listMasterCourses, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListMasterCoursesRow{}
+	for rows.Next() {
+		var i ListMasterCoursesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.Description,
+			&i.Rank,
+			&i.InstructorID,
+			&i.Published,
+			&i.PublishPending,
+			&i.ThumbnailKey,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Branches,
+			&i.Associated,
 		); err != nil {
 			return nil, err
 		}

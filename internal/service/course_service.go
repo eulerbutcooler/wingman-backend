@@ -705,3 +705,67 @@ func distributeSyllabusTopics(topics []string, lessonCount, index int) []string 
 	}
 	return topics[start:end]
 }
+
+// ListForInstructor returns every course the instructor can see: published
+// courses, courses they own, and courses they associated with their profile.
+func (s *CourseService) ListForInstructor(ctx context.Context, userID uuid.UUID) ([]domain.Course, error) {
+	courses, err := s.courses.ListForInstructor(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	for index := range courses {
+		if courses[index].InstructorID == userID {
+			courses[index].Associated = true
+		}
+	}
+	s.enrichCourseThumbnails(ctx, courses)
+	return courses, nil
+}
+
+// ListMasterCatalog returns the master instructor's catalogue with an
+// associated flag for the requesting instructor.
+func (s *CourseService) ListMasterCatalog(ctx context.Context, userID uuid.UUID) ([]domain.Course, error) {
+	courses, err := s.courses.ListMasterCourses(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	for index := range courses {
+		if courses[index].InstructorID == userID {
+			courses[index].Associated = true
+		}
+	}
+	s.enrichCourseThumbnails(ctx, courses)
+	return courses, nil
+}
+
+func (s *CourseService) Associate(ctx context.Context, courseID, userID uuid.UUID) error {
+	course, err := s.courses.GetByID(ctx, courseID)
+	if err != nil {
+		return err
+	}
+	if course.InstructorID == userID {
+		return nil
+	}
+	if err := s.courses.Associate(ctx, courseID, userID); err != nil {
+		return err
+	}
+	s.cache.Delete(ctx, "courses:all")
+	s.cache.Delete(ctx, "course:"+courseID.String())
+	return nil
+}
+
+func (s *CourseService) Disassociate(ctx context.Context, courseID, userID uuid.UUID) error {
+	course, err := s.courses.GetByID(ctx, courseID)
+	if err != nil {
+		return err
+	}
+	if course.InstructorID == userID {
+		return fmt.Errorf("%w: the course owner cannot be disassociated", domain.ErrConflict)
+	}
+	if err := s.courses.Disassociate(ctx, courseID, userID); err != nil {
+		return err
+	}
+	s.cache.Delete(ctx, "courses:all")
+	s.cache.Delete(ctx, "course:"+courseID.String())
+	return nil
+}

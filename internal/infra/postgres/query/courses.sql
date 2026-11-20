@@ -36,3 +36,46 @@ WHERE id = $1 AND publish_pending;
 
 -- name: DeleteCourse :exec
 DELETE FROM courses WHERE id = $1;
+
+-- name: ListCoursesForInstructor :many
+SELECT c.id, c.title, c.description, c.rank, c.instructor_id, c.published,
+       c.publish_pending, c.thumbnail_key, c.created_at, c.updated_at, c.branches,
+       EXISTS (
+           SELECT 1 FROM course_instructors ci
+           WHERE ci.course_id = c.id AND ci.user_id = $1
+       ) AS associated
+FROM courses c
+WHERE c.published = true
+   OR c.instructor_id = $1
+   OR EXISTS (
+       SELECT 1 FROM course_instructors ci
+       WHERE ci.course_id = c.id AND ci.user_id = $1
+   )
+ORDER BY c.created_at DESC;
+
+-- name: ListMasterCourses :many
+SELECT c.id, c.title, c.description, c.rank, c.instructor_id, c.published,
+       c.publish_pending, c.thumbnail_key, c.created_at, c.updated_at, c.branches,
+       EXISTS (
+           SELECT 1 FROM course_instructors ci
+           WHERE ci.course_id = c.id AND ci.user_id = $1
+       ) AS associated
+FROM courses c
+JOIN users u ON u.id = c.instructor_id
+WHERE u.is_master = true
+ORDER BY c.created_at DESC;
+
+-- name: AssociateCourse :exec
+INSERT INTO course_instructors (course_id, user_id)
+VALUES ($1, $2)
+ON CONFLICT DO NOTHING;
+
+-- name: DisassociateCourse :exec
+DELETE FROM course_instructors
+WHERE course_id = $1 AND user_id = $2;
+
+-- name: IsCourseAssociated :one
+SELECT EXISTS (
+    SELECT 1 FROM course_instructors
+    WHERE course_id = $1 AND user_id = $2
+) AS associated;

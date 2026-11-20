@@ -13,6 +13,11 @@ type CourseRepository interface {
 	ListAll(ctx context.Context) ([]domain.Course, error)
 	ListByRank(ctx context.Context, rank string) ([]domain.Course, error)
 	ListByInstructor(ctx context.Context, instructorID uuid.UUID) ([]domain.Course, error)
+	ListForInstructor(ctx context.Context, userID uuid.UUID) ([]domain.Course, error)
+	ListMasterCourses(ctx context.Context, userID uuid.UUID) ([]domain.Course, error)
+	Associate(ctx context.Context, courseID, userID uuid.UUID) error
+	Disassociate(ctx context.Context, courseID, userID uuid.UUID) error
+	IsAssociated(ctx context.Context, courseID, userID uuid.UUID) (bool, error)
 	Update(ctx context.Context, course *domain.Course) error
 	UpdateThumbnail(ctx context.Context, id uuid.UUID, key string) error
 	Publish(ctx context.Context, id uuid.UUID) error

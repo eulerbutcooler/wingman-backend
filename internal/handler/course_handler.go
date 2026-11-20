@@ -114,14 +114,19 @@ func (h *CourseHandler) ListMaterials(w http.ResponseWriter, r *http.Request) {
 func (h *CourseHandler) List(w http.ResponseWriter, r *http.Request) {
 	claims := GetClaims(r)
 
-	allCourses, err := h.svc.ListAll(r.Context())
-	if err != nil {
-		apierr.WriteJSON(w, mapDomainError(err))
+	if claims.Role == "instructor" {
+		courses, err := h.svc.ListForInstructor(r.Context(), claims.UserID)
+		if err != nil {
+			apierr.WriteJSON(w, mapDomainError(err))
+			return
+		}
+		apierr.WriteData(w, http.StatusOK, courses)
 		return
 	}
 
-	if claims.Role == "instructor" {
-		apierr.WriteData(w, http.StatusOK, allCourses)
+	allCourses, err := h.svc.ListAll(r.Context())
+	if err != nil {
+		apierr.WriteJSON(w, mapDomainError(err))
 		return
 	}
 
@@ -132,6 +137,47 @@ func (h *CourseHandler) List(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	apierr.WriteData(w, http.StatusOK, published)
+}
+
+// MasterCatalog lists the master instructor's courses with a per-instructor
+// associated flag, so an instructor can tick the subjects they want on their
+// profile.
+func (h *CourseHandler) MasterCatalog(w http.ResponseWriter, r *http.Request) {
+	claims := GetClaims(r)
+	courses, err := h.svc.ListMasterCatalog(r.Context(), claims.UserID)
+	if err != nil {
+		apierr.WriteJSON(w, mapDomainError(err))
+		return
+	}
+	apierr.WriteData(w, http.StatusOK, courses)
+}
+
+func (h *CourseHandler) Associate(w http.ResponseWriter, r *http.Request) {
+	courseID, err := uuid.Parse(chi.URLParam(r, "courseId"))
+	if err != nil {
+		apierr.WriteJSON(w, apierr.BadRequest("invalid course id"))
+		return
+	}
+	claims := GetClaims(r)
+	if err := h.svc.Associate(r.Context(), courseID, claims.UserID); err != nil {
+		apierr.WriteJSON(w, mapDomainError(err))
+		return
+	}
+	apierr.WriteData(w, http.StatusOK, map[string]string{"status": "associated"})
+}
+
+func (h *CourseHandler) Disassociate(w http.ResponseWriter, r *http.Request) {
+	courseID, err := uuid.Parse(chi.URLParam(r, "courseId"))
+	if err != nil {
+		apierr.WriteJSON(w, apierr.BadRequest("invalid course id"))
+		return
+	}
+	claims := GetClaims(r)
+	if err := h.svc.Disassociate(r.Context(), courseID, claims.UserID); err != nil {
+		apierr.WriteJSON(w, mapDomainError(err))
+		return
+	}
+	apierr.WriteData(w, http.StatusOK, map[string]string{"status": "disassociated"})
 }
 
 type updateCourseRequest struct {

@@ -119,6 +119,9 @@ func NewRouter(
 			r.Delete("/api/v1/courses/{courseId}", courseH.Delete)
 
 			r.Get("/api/v1/courses/{courseId}/materials-lesson", lessonH.MaterialsLesson)
+			r.Get("/api/v1/instructor/catalog", courseH.MasterCatalog)
+			r.Post("/api/v1/courses/{courseId}/associate", courseH.Associate)
+			r.Delete("/api/v1/courses/{courseId}/associate", courseH.Disassociate)
 			r.Post("/api/v1/courses/{courseId}/lessons", lessonH.Create)
 			r.Put("/api/v1/lessons/{lessonId}", lessonH.Update)
 			r.Delete("/api/v1/lessons/{lessonId}", lessonH.Delete)

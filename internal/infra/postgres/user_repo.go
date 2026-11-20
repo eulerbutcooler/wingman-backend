@@ -75,6 +75,7 @@ func toDomainUser(user gen.User) *domain.User {
 		EnrollmentID: user.EnrollmentID,
 		Rank:         user.Rank,
 		Role:         domain.Role(user.Role),
+		IsMaster:     user.IsMaster,
 		PasswordHash: user.PasswordHash,
 		CreatedAt:    user.CreatedAt,
 		UpdatedAt:    user.UpdatedAt,

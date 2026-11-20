@@ -158,3 +158,74 @@ func normalizeBranches(branches []string) []string {
 	}
 	return branches
 }
+
+func (r *courseRepo) ListForInstructor(ctx context.Context, userID uuid.UUID) ([]domain.Course, error) {
+	rows, err := r.q.ListCoursesForInstructor(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	courses := make([]domain.Course, len(rows))
+	for index, row := range rows {
+		courses[index] = domain.Course{
+			ID:             row.ID,
+			Title:          row.Title,
+			Description:    row.Description,
+			Rank:           row.Rank,
+			InstructorID:   row.InstructorID,
+			Published:      row.Published,
+			PublishPending: row.PublishPending,
+			ThumbnailKey:   row.ThumbnailKey,
+			CreatedAt:      row.CreatedAt,
+			UpdatedAt:      row.UpdatedAt,
+			Branches:       row.Branches,
+			Associated:     row.Associated,
+		}
+	}
+	return courses, nil
+}
+
+func (r *courseRepo) ListMasterCourses(ctx context.Context, userID uuid.UUID) ([]domain.Course, error) {
+	rows, err := r.q.ListMasterCourses(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	courses := make([]domain.Course, len(rows))
+	for index, row := range rows {
+		courses[index] = domain.Course{
+			ID:             row.ID,
+			Title:          row.Title,
+			Description:    row.Description,
+			Rank:           row.Rank,
+			InstructorID:   row.InstructorID,
+			Published:      row.Published,
+			PublishPending: row.PublishPending,
+			ThumbnailKey:   row.ThumbnailKey,
+			CreatedAt:      row.CreatedAt,
+			UpdatedAt:      row.UpdatedAt,
+			Branches:       row.Branches,
+			Associated:     row.Associated,
+		}
+	}
+	return courses, nil
+}
+
+func (r *courseRepo) Associate(ctx context.Context, courseID, userID uuid.UUID) error {
+	return r.q.AssociateCourse(ctx, gen.AssociateCourseParams{
+		CourseID: courseID,
+		UserID:   userID,
+	})
+}
+
+func (r *courseRepo) Disassociate(ctx context.Context, courseID, userID uuid.UUID) error {
+	return r.q.DisassociateCourse(ctx, gen.DisassociateCourseParams{
+		CourseID: courseID,
+		UserID:   userID,
+	})
+}
+
+func (r *courseRepo) IsAssociated(ctx context.Context, courseID, userID uuid.UUID) (bool, error) {
+	return r.q.IsCourseAssociated(ctx, gen.IsCourseAssociatedParams{
+		CourseID: courseID,
+		UserID:   userID,
+	})
+}
