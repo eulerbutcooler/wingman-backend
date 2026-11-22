@@ -22,7 +22,8 @@
 #   ./scripts/migrate-volumes.sh verify
 #
 # Environment:
-#   COMPOSE_PROJECT_NAME=backend   Compose project / volume prefix
+#   COMPOSE_PROJECT_NAME           Compose project / volume prefix
+#                                  (defaults to the backend directory name)
 #   FORCE=1                        Skip the import confirmation prompt
 #   ALPINE_IMAGE=alpine:3.20       Helper image used for tar
 #
@@ -44,7 +45,7 @@ cd "$(dirname "$0")/.."
 
 MODE="${1:-}"
 ARCHIVE_DIR="${2:-./volume-backups}"
-PROJECT="${COMPOSE_PROJECT_NAME:-backend}"
+PROJECT="${COMPOSE_PROJECT_NAME:-$(basename "$PWD")}"
 ALPINE_IMAGE="${ALPINE_IMAGE:-alpine:3.20}"
 
 # Only the state that contains generated content.
