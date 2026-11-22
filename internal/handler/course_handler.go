@@ -64,6 +64,30 @@ func (h *CourseHandler) Get(w http.ResponseWriter, r *http.Request) {
 	apierr.WriteData(w, http.StatusOK, course)
 }
 
+// ThumbnailURL returns a fresh presigned URL for the course thumbnail. The
+// frontend proxies the image through the app server, so the URL is never
+// exposed to the browser.
+func (h *CourseHandler) ThumbnailURL(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "courseId"))
+	if err != nil {
+		apierr.WriteJSON(w, apierr.BadRequest("invalid course id"))
+		return
+	}
+
+	claims := GetClaims(r)
+	course, err := h.svc.GetByID(r.Context(), id, string(claims.Role), claims.UserID)
+	if err != nil {
+		apierr.WriteJSON(w, mapDomainError(err))
+		return
+	}
+	if course.ThumbnailURL == "" {
+		apierr.WriteJSON(w, apierr.NotFound("course thumbnail not found"))
+		return
+	}
+
+	apierr.WriteData(w, http.StatusOK, map[string]string{"url": course.ThumbnailURL})
+}
+
 // GetContent returns lessons with their files, topics, and lesson quiz in one
 // response. The course player and roadmap use this instead of fetching each
 // lesson's files/topics separately.
