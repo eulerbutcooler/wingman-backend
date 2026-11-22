@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"net/http"
 
 	"github.com/Amanyd/backend/internal/service"
@@ -72,4 +73,47 @@ func (h *FileHandler) ListByLesson(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	apierr.WriteData(w, http.StatusOK, files)
+}
+
+func (h *FileHandler) ListLinkable(w http.ResponseWriter, r *http.Request) {
+	courseID, err := uuid.Parse(chi.URLParam(r, "courseId"))
+	if err != nil {
+		apierr.WriteJSON(w, apierr.BadRequest("invalid course id"))
+		return
+	}
+	claims := GetClaims(r)
+	files, err := h.svc.ListLinkableFiles(r.Context(), courseID, claims.UserID)
+	if err != nil {
+		apierr.WriteJSON(w, mapDomainError(err))
+		return
+	}
+	apierr.WriteData(w, http.StatusOK, files)
+}
+
+type linkFileRequest struct {
+	SourceFileID uuid.UUID `json:"source_file_id"`
+}
+
+func (h *FileHandler) Link(w http.ResponseWriter, r *http.Request) {
+	courseID, err := uuid.Parse(chi.URLParam(r, "courseId"))
+	if err != nil {
+		apierr.WriteJSON(w, apierr.BadRequest("invalid course id"))
+		return
+	}
+	var req linkFileRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		apierr.WriteJSON(w, apierr.BadRequest("invalid json"))
+		return
+	}
+	if req.SourceFileID == uuid.Nil {
+		apierr.WriteJSON(w, apierr.BadRequest("source_file_id is required"))
+		return
+	}
+	claims := GetClaims(r)
+	file, err := h.svc.LinkFile(r.Context(), courseID, req.SourceFileID, claims.UserID)
+	if err != nil {
+		apierr.WriteJSON(w, mapDomainError(err))
+		return
+	}
+	apierr.WriteData(w, http.StatusCreated, file)
 }

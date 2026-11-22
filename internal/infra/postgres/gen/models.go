@@ -109,14 +109,15 @@ type Figure struct {
 }
 
 type File struct {
-	ID           uuid.UUID `json:"id"`
-	LessonID     uuid.UUID `json:"lesson_id"`
-	FileName     string    `json:"file_name"`
-	FileType     string    `json:"file_type"`
-	MinioKey     string    `json:"minio_key"`
-	IngestStatus string    `json:"ingest_status"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ID           uuid.UUID   `json:"id"`
+	LessonID     uuid.UUID   `json:"lesson_id"`
+	FileName     string      `json:"file_name"`
+	FileType     string      `json:"file_type"`
+	MinioKey     string      `json:"minio_key"`
+	IngestStatus string      `json:"ingest_status"`
+	CreatedAt    time.Time   `json:"created_at"`
+	UpdatedAt    time.Time   `json:"updated_at"`
+	SourceFileID pgtype.UUID `json:"source_file_id"`
 }
 
 type Lesson struct {

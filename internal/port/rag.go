@@ -14,6 +14,7 @@ type RagClient interface {
 	GenerateLessonPlans(ctx context.Context, req LessonPlanGenerateRequest) (*LessonPlanGenerateResponse, error)
 	DeleteCourse(ctx context.Context, courseID string) error
 	DeleteFileVectors(ctx context.Context, fileID string) error
+	LinkFile(ctx context.Context, req LinkFileRequest) (*LinkFileResponse, error)
 }
 
 type SyllabusExtractRequest struct {
@@ -122,4 +123,16 @@ type GradeResponse struct {
 	IsCorrect   bool    `json:"is_correct"`
 	Score       float64 `json:"score"`
 	Explanation string  `json:"explanation"`
+}
+
+type LinkFileRequest struct {
+	SourceFileID   string            `json:"source_file_id"`
+	TargetFileID   string            `json:"target_file_id"`
+	TargetCourseID string            `json:"target_course_id"`
+	FigureIDMap    map[string]string `json:"figure_id_map"`
+}
+
+type LinkFileResponse struct {
+	Status string `json:"status"`
+	Copied int    `json:"copied"`
 }

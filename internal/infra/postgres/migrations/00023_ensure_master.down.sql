@@ -1,0 +1,1 @@
+-- The master promotion is data-only; nothing to roll back.

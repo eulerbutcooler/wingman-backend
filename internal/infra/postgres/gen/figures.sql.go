@@ -9,7 +9,64 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const createFigure = `-- name: CreateFigure :one
+INSERT INTO figures (
+    course_id, lesson_id, file_id, page_no, bbox, object_key, sha256, width, height, caption, caption_model
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+ON CONFLICT (course_id, sha256) DO UPDATE SET updated_at = now()
+RETURNING id, course_id, lesson_id, file_id, page_no, bbox, object_key, sha256, width, height, caption, caption_model, created_at, updated_at
+`
+
+type CreateFigureParams struct {
+	CourseID     uuid.UUID   `json:"course_id"`
+	LessonID     pgtype.UUID `json:"lesson_id"`
+	FileID       uuid.UUID   `json:"file_id"`
+	PageNo       pgtype.Int4 `json:"page_no"`
+	Bbox         []byte      `json:"bbox"`
+	ObjectKey    string      `json:"object_key"`
+	Sha256       string      `json:"sha256"`
+	Width        pgtype.Int4 `json:"width"`
+	Height       pgtype.Int4 `json:"height"`
+	Caption      pgtype.Text `json:"caption"`
+	CaptionModel pgtype.Text `json:"caption_model"`
+}
+
+func (q *Queries) CreateFigure(ctx context.Context, arg CreateFigureParams) (Figure, error) {
+	row := q.db.QueryRow(ctx, createFigure,
+		arg.CourseID,
+		arg.LessonID,
+		arg.FileID,
+		arg.PageNo,
+		arg.Bbox,
+		arg.ObjectKey,
+		arg.Sha256,
+		arg.Width,
+		arg.Height,
+		arg.Caption,
+		arg.CaptionModel,
+	)
+	var i Figure
+	err := row.Scan(
+		&i.ID,
+		&i.CourseID,
+		&i.LessonID,
+		&i.FileID,
+		&i.PageNo,
+		&i.Bbox,
+		&i.ObjectKey,
+		&i.Sha256,
+		&i.Width,
+		&i.Height,
+		&i.Caption,
+		&i.CaptionModel,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
 
 const getFigureByID = `-- name: GetFigureByID :one
 SELECT id, course_id, lesson_id, file_id, page_no, bbox, object_key, sha256, width, height, caption, caption_model, created_at, updated_at FROM figures WHERE id = $1
@@ -45,6 +102,45 @@ ORDER BY page_no NULLS LAST, created_at
 
 func (q *Queries) ListFiguresByCourse(ctx context.Context, courseID uuid.UUID) ([]Figure, error) {
 	rows, err := q.db.Query(ctx, listFiguresByCourse, courseID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Figure{}
+	for rows.Next() {
+		var i Figure
+		if err := rows.Scan(
+			&i.ID,
+			&i.CourseID,
+			&i.LessonID,
+			&i.FileID,
+			&i.PageNo,
+			&i.Bbox,
+			&i.ObjectKey,
+			&i.Sha256,
+			&i.Width,
+			&i.Height,
+			&i.Caption,
+			&i.CaptionModel,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFiguresByFile = `-- name: ListFiguresByFile :many
+SELECT id, course_id, lesson_id, file_id, page_no, bbox, object_key, sha256, width, height, caption, caption_model, created_at, updated_at FROM figures WHERE file_id = $1 ORDER BY page_no NULLS LAST, created_at
+`
+
+func (q *Queries) ListFiguresByFile(ctx context.Context, fileID uuid.UUID) ([]Figure, error) {
+	rows, err := q.db.Query(ctx, listFiguresByFile, fileID)
 	if err != nil {
 		return nil, err
 	}

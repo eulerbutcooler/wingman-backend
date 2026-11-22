@@ -9,6 +9,7 @@ import (
 	"github.com/Amanyd/backend/internal/port"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -91,7 +92,7 @@ func (r *fileRepo) Delete(ctx context.Context, id uuid.UUID) error {
 }
 
 func toDomainFile(f gen.File) *domain.FileAsset {
-	return &domain.FileAsset{
+	file := &domain.FileAsset{
 		ID:           f.ID,
 		LessonID:     f.LessonID,
 		FileName:     f.FileName,
@@ -101,4 +102,68 @@ func toDomainFile(f gen.File) *domain.FileAsset {
 		CreatedAt:    f.CreatedAt,
 		UpdatedAt:    f.UpdatedAt,
 	}
+	if f.SourceFileID.Valid {
+		id := uuid.UUID(f.SourceFileID.Bytes)
+		file.SourceFileID = &id
+	}
+	return file
+}
+
+func (r *fileRepo) CreateLinked(ctx context.Context, file *domain.FileAsset, sourceFileID uuid.UUID) error {
+	row, err := r.q.CreateLinkedFile(ctx, gen.CreateLinkedFileParams{
+		LessonID:     file.LessonID,
+		FileName:     file.FileName,
+		FileType:     string(file.FileType),
+		MinioKey:     file.MinioKey,
+		IngestStatus: string(file.IngestStatus),
+		SourceFileID: pgtype.UUID{Bytes: sourceFileID, Valid: true},
+	})
+	if err != nil {
+		return err
+	}
+	file.ID = row.ID
+	file.CreatedAt = row.CreatedAt
+	file.SourceFileID = &sourceFileID
+	return nil
+}
+
+func (r *fileRepo) ListLinkableFiles(ctx context.Context, targetCourseID uuid.UUID) ([]domain.LinkableFile, error) {
+	rows, err := r.q.ListLinkableFiles(ctx, targetCourseID)
+	if err != nil {
+		return nil, err
+	}
+	files := make([]domain.LinkableFile, len(rows))
+	for index, row := range rows {
+		files[index] = domain.LinkableFile{
+			ID:           row.ID,
+			FileName:     row.FileName,
+			FileType:     domain.FileType(row.FileType),
+			IngestStatus: domain.IngestStatus(row.IngestStatus),
+			CourseID:     row.CourseID,
+			CourseTitle:  row.CourseTitle,
+		}
+	}
+	return files, nil
+}
+
+func (r *fileRepo) ListBySource(ctx context.Context, courseID, sourceFileID uuid.UUID) ([]domain.FileAsset, error) {
+	rows, err := r.q.ListFilesBySource(ctx, gen.ListFilesBySourceParams{
+		CourseID:     courseID,
+		SourceFileID: pgtype.UUID{Bytes: sourceFileID, Valid: true},
+	})
+	if err != nil {
+		return nil, err
+	}
+	files := make([]domain.FileAsset, len(rows))
+	for index, row := range rows {
+		files[index] = *toDomainFile(row)
+	}
+	return files, nil
+}
+
+func (r *fileRepo) CountByMinioKey(ctx context.Context, key string, excludeID uuid.UUID) (int64, error) {
+	return r.q.CountFilesByMinioKey(ctx, gen.CountFilesByMinioKeyParams{
+		MinioKey: key,
+		ID:       excludeID,
+	})
 }

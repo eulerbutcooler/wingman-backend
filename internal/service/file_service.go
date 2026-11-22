@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -16,6 +17,7 @@ type FileService struct {
 	files     port.FileRepository
 	lessons   port.LessonRepository
 	courses   port.CourseRepository
+	figures   port.FigureRepository
 	storage   port.ObjectStorage
 	ragClient port.RagClient
 }
@@ -24,6 +26,7 @@ func NewFileService(
 	files port.FileRepository,
 	lessons port.LessonRepository,
 	courses port.CourseRepository,
+	figures port.FigureRepository,
 	storage port.ObjectStorage,
 	ragClient port.RagClient,
 ) *FileService {
@@ -31,6 +34,7 @@ func NewFileService(
 		files:     files,
 		lessons:   lessons,
 		courses:   courses,
+		figures:   figures,
 		storage:   storage,
 		ragClient: ragClient,
 	}
@@ -91,9 +95,133 @@ func (s *FileService) Delete(ctx context.Context, fileID, instructorID uuid.UUID
 		}
 	}
 
-	if err := s.storage.Delete(ctx, file.MinioKey); err != nil {
-		return fmt.Errorf("delete stored object: %w", err)
+	// Linked copies share one stored object. Only remove it when no other
+	// file row still references the same key.
+	refs, err := s.files.CountByMinioKey(ctx, file.MinioKey, fileID)
+	if err != nil {
+		return fmt.Errorf("count file references: %w", err)
+	}
+	if refs == 0 {
+		if err := s.storage.Delete(ctx, file.MinioKey); err != nil {
+			return fmt.Errorf("delete stored object: %w", err)
+		}
 	}
 
 	return s.files.Delete(ctx, fileID)
+}
+
+// ListLinkableFiles returns ready files from other subjects that can be
+// linked into this course's reference material.
+func (s *FileService) ListLinkableFiles(ctx context.Context, targetCourseID, instructorID uuid.UUID) ([]domain.LinkableFile, error) {
+	course, err := s.courses.GetByID(ctx, targetCourseID)
+	if err != nil {
+		return nil, err
+	}
+	if course.InstructorID != instructorID {
+		return nil, domain.ErrForbidden
+	}
+	return s.files.ListLinkableFiles(ctx, targetCourseID)
+}
+
+// LinkFile copies an existing file's vectors into another subject without
+// re-uploading or re-embedding it. The stored object is shared; the vectors
+// are copied with the target course_id so retrieval works unchanged.
+func (s *FileService) LinkFile(ctx context.Context, targetCourseID, sourceFileID, instructorID uuid.UUID) (*domain.FileAsset, error) {
+	source, err := s.files.GetByID(ctx, sourceFileID)
+	if err != nil {
+		return nil, err
+	}
+	if source.IngestStatus != domain.IngestReady {
+		return nil, fmt.Errorf("%w: source file is not ready", domain.ErrBadInput)
+	}
+
+	sourceLesson, err := s.lessons.GetByID(ctx, source.LessonID)
+	if err != nil {
+		return nil, err
+	}
+	sourceCourse, err := s.courses.GetByID(ctx, sourceLesson.CourseID)
+	if err != nil {
+		return nil, err
+	}
+
+	targetCourse, err := s.courses.GetByID(ctx, targetCourseID)
+	if err != nil {
+		return nil, err
+	}
+	if targetCourse.InstructorID != instructorID {
+		return nil, domain.ErrForbidden
+	}
+	if sourceCourse.ID == targetCourse.ID {
+		return nil, fmt.Errorf("%w: file already belongs to this subject", domain.ErrBadInput)
+	}
+
+	existing, err := s.files.ListBySource(ctx, targetCourseID, sourceFileID)
+	if err != nil {
+		return nil, err
+	}
+	if len(existing) > 0 {
+		return nil, fmt.Errorf("%w: file is already linked to this subject", domain.ErrConflict)
+	}
+
+	materials, err := s.lessons.GetMaterialsLesson(ctx, targetCourseID)
+	if errors.Is(err, domain.ErrNotFound) {
+		materials = &domain.Lesson{
+			CourseID: targetCourseID,
+			Title:    "Subject Reference Material",
+			OrderIdx: -1,
+		}
+		if err := s.lessons.Create(ctx, materials); err != nil {
+			return nil, err
+		}
+	} else if err != nil {
+		return nil, err
+	}
+
+	linked := &domain.FileAsset{
+		LessonID:     materials.ID,
+		FileName:     source.FileName,
+		FileType:     source.FileType,
+		MinioKey:     source.MinioKey,
+		IngestStatus: domain.IngestReady,
+	}
+	if err := s.files.CreateLinked(ctx, linked, source.ID); err != nil {
+		return nil, err
+	}
+
+	rollback := func() {
+		backCtx := context.Background()
+		_ = s.ragClient.DeleteFileVectors(backCtx, linked.ID.String())
+		_ = s.files.Delete(backCtx, linked.ID)
+	}
+
+	figureIDMap := make(map[string]string)
+	sourceFigures, err := s.figures.ListByFile(ctx, source.ID)
+	if err != nil {
+		rollback()
+		return nil, err
+	}
+	for _, figure := range sourceFigures {
+		copyFigure := figure
+		copyFigure.ID = uuid.Nil
+		copyFigure.CourseID = targetCourseID
+		copyFigure.LessonID = &materials.ID
+		copyFigure.FileID = linked.ID
+		if err := s.figures.Create(ctx, &copyFigure); err != nil {
+			rollback()
+			return nil, err
+		}
+		figureIDMap[figure.ID.String()] = copyFigure.ID.String()
+	}
+
+	if _, err := s.ragClient.LinkFile(ctx, port.LinkFileRequest{
+		SourceFileID:   source.ID.String(),
+		TargetFileID:   linked.ID.String(),
+		TargetCourseID: targetCourseID.String(),
+		FigureIDMap:    figureIDMap,
+	}); err != nil {
+		rollback()
+		return nil, fmt.Errorf("link file vectors: %w", err)
+	}
+
+	return linked, nil
 }

@@ -325,3 +325,35 @@ func (c *ragClient) doRequest(ctx context.Context, req port.ChatRequest, stream 
 
 	return resp.Body, nil
 }
+
+func (c *ragClient) LinkFile(ctx context.Context, req port.LinkFileRequest) (*port.LinkFileResponse, error) {
+	payload, err := json.Marshal(req)
+	if err != nil {
+		return nil, fmt.Errorf("rag marshal link request: %w", err)
+	}
+
+	endpoint := strings.TrimRight(c.baseURL, "/") + "/api/v1/file/link"
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return nil, fmt.Errorf("rag new link request: %w", err)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("X-Internal-Token", c.token)
+
+	resp, err := c.http.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("rag link http do: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		respBody, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("rag link unexpected status %d: %s", resp.StatusCode, string(respBody))
+	}
+
+	var result port.LinkFileResponse
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return nil, fmt.Errorf("rag decode link response: %w", err)
+	}
+	return &result, nil
+}

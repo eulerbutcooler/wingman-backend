@@ -9,6 +9,7 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const allFilesReadyForCourse = `-- name: AllFilesReadyForCourse :one
@@ -26,9 +27,25 @@ func (q *Queries) AllFilesReadyForCourse(ctx context.Context, courseID uuid.UUID
 	return all_ready, err
 }
 
+const countFilesByMinioKey = `-- name: CountFilesByMinioKey :one
+SELECT count(*) FROM files WHERE minio_key = $1 AND id <> $2
+`
+
+type CountFilesByMinioKeyParams struct {
+	MinioKey string    `json:"minio_key"`
+	ID       uuid.UUID `json:"id"`
+}
+
+func (q *Queries) CountFilesByMinioKey(ctx context.Context, arg CountFilesByMinioKeyParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countFilesByMinioKey, arg.MinioKey, arg.ID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createFile = `-- name: CreateFile :one
 INSERT INTO files (lesson_id, file_name, file_type, minio_key, ingest_status)
-VALUES ($1, $2, $3, $4, $5) RETURNING id, lesson_id, file_name, file_type, minio_key, ingest_status, created_at, updated_at
+VALUES ($1, $2, $3, $4, $5) RETURNING id, lesson_id, file_name, file_type, minio_key, ingest_status, created_at, updated_at, source_file_id
 `
 
 type CreateFileParams struct {
@@ -57,6 +74,45 @@ func (q *Queries) CreateFile(ctx context.Context, arg CreateFileParams) (File, e
 		&i.IngestStatus,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SourceFileID,
+	)
+	return i, err
+}
+
+const createLinkedFile = `-- name: CreateLinkedFile :one
+INSERT INTO files (lesson_id, file_name, file_type, minio_key, ingest_status, source_file_id)
+VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, lesson_id, file_name, file_type, minio_key, ingest_status, created_at, updated_at, source_file_id
+`
+
+type CreateLinkedFileParams struct {
+	LessonID     uuid.UUID   `json:"lesson_id"`
+	FileName     string      `json:"file_name"`
+	FileType     string      `json:"file_type"`
+	MinioKey     string      `json:"minio_key"`
+	IngestStatus string      `json:"ingest_status"`
+	SourceFileID pgtype.UUID `json:"source_file_id"`
+}
+
+func (q *Queries) CreateLinkedFile(ctx context.Context, arg CreateLinkedFileParams) (File, error) {
+	row := q.db.QueryRow(ctx, createLinkedFile,
+		arg.LessonID,
+		arg.FileName,
+		arg.FileType,
+		arg.MinioKey,
+		arg.IngestStatus,
+		arg.SourceFileID,
+	)
+	var i File
+	err := row.Scan(
+		&i.ID,
+		&i.LessonID,
+		&i.FileName,
+		&i.FileType,
+		&i.MinioKey,
+		&i.IngestStatus,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SourceFileID,
 	)
 	return i, err
 }
@@ -71,7 +127,7 @@ func (q *Queries) DeleteFile(ctx context.Context, id uuid.UUID) error {
 }
 
 const getFileByID = `-- name: GetFileByID :one
-SELECT id, lesson_id, file_name, file_type, minio_key, ingest_status, created_at, updated_at FROM files WHERE id = $1
+SELECT id, lesson_id, file_name, file_type, minio_key, ingest_status, created_at, updated_at, source_file_id FROM files WHERE id = $1
 `
 
 func (q *Queries) GetFileByID(ctx context.Context, id uuid.UUID) (File, error) {
@@ -86,12 +142,13 @@ func (q *Queries) GetFileByID(ctx context.Context, id uuid.UUID) (File, error) {
 		&i.IngestStatus,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SourceFileID,
 	)
 	return i, err
 }
 
 const listFilesByCourse = `-- name: ListFilesByCourse :many
-SELECT f.id, f.lesson_id, f.file_name, f.file_type, f.minio_key, f.ingest_status, f.created_at, f.updated_at FROM files f
+SELECT f.id, f.lesson_id, f.file_name, f.file_type, f.minio_key, f.ingest_status, f.created_at, f.updated_at, f.source_file_id FROM files f
 JOIN lessons l ON l.id = f.lesson_id
 WHERE l.course_id = $1
 ORDER BY f.created_at DESC
@@ -115,6 +172,7 @@ func (q *Queries) ListFilesByCourse(ctx context.Context, courseID uuid.UUID) ([]
 			&i.IngestStatus,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.SourceFileID,
 		); err != nil {
 			return nil, err
 		}
@@ -127,7 +185,7 @@ func (q *Queries) ListFilesByCourse(ctx context.Context, courseID uuid.UUID) ([]
 }
 
 const listFilesByLesson = `-- name: ListFilesByLesson :many
-SELECT id, lesson_id, file_name, file_type, minio_key, ingest_status, created_at, updated_at FROM files WHERE lesson_id = $1 ORDER BY created_at DESC
+SELECT id, lesson_id, file_name, file_type, minio_key, ingest_status, created_at, updated_at, source_file_id FROM files WHERE lesson_id = $1 ORDER BY created_at DESC
 `
 
 func (q *Queries) ListFilesByLesson(ctx context.Context, lessonID uuid.UUID) ([]File, error) {
@@ -148,6 +206,104 @@ func (q *Queries) ListFilesByLesson(ctx context.Context, lessonID uuid.UUID) ([]
 			&i.IngestStatus,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.SourceFileID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFilesBySource = `-- name: ListFilesBySource :many
+SELECT f.id, f.lesson_id, f.file_name, f.file_type, f.minio_key, f.ingest_status, f.created_at, f.updated_at, f.source_file_id FROM files f
+JOIN lessons l ON l.id = f.lesson_id
+WHERE l.course_id = $1 AND f.source_file_id = $2
+ORDER BY f.created_at DESC
+`
+
+type ListFilesBySourceParams struct {
+	CourseID     uuid.UUID   `json:"course_id"`
+	SourceFileID pgtype.UUID `json:"source_file_id"`
+}
+
+func (q *Queries) ListFilesBySource(ctx context.Context, arg ListFilesBySourceParams) ([]File, error) {
+	rows, err := q.db.Query(ctx, listFilesBySource, arg.CourseID, arg.SourceFileID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []File{}
+	for rows.Next() {
+		var i File
+		if err := rows.Scan(
+			&i.ID,
+			&i.LessonID,
+			&i.FileName,
+			&i.FileType,
+			&i.MinioKey,
+			&i.IngestStatus,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.SourceFileID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLinkableFiles = `-- name: ListLinkableFiles :many
+SELECT f.id, f.file_name, f.file_type, f.ingest_status, f.lesson_id,
+       c.id AS course_id, c.title AS course_title
+FROM files f
+JOIN lessons l ON l.id = f.lesson_id
+JOIN courses c ON c.id = l.course_id
+WHERE f.ingest_status = 'ready'
+  AND f.source_file_id IS NULL
+  AND c.id <> $1
+  AND NOT EXISTS (
+      SELECT 1 FROM files lf
+      JOIN lessons ll ON ll.id = lf.lesson_id
+      WHERE ll.course_id = $1 AND lf.source_file_id = f.id
+  )
+ORDER BY c.title ASC, f.file_name ASC
+`
+
+type ListLinkableFilesRow struct {
+	ID           uuid.UUID `json:"id"`
+	FileName     string    `json:"file_name"`
+	FileType     string    `json:"file_type"`
+	IngestStatus string    `json:"ingest_status"`
+	LessonID     uuid.UUID `json:"lesson_id"`
+	CourseID     uuid.UUID `json:"course_id"`
+	CourseTitle  string    `json:"course_title"`
+}
+
+func (q *Queries) ListLinkableFiles(ctx context.Context, id uuid.UUID) ([]ListLinkableFilesRow, error) {
+	rows, err := q.db.Query(ctx, listLinkableFiles, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLinkableFilesRow{}
+	for rows.Next() {
+		var i ListLinkableFilesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.FileName,
+			&i.FileType,
+			&i.IngestStatus,
+			&i.LessonID,
+			&i.CourseID,
+			&i.CourseTitle,
 		); err != nil {
 			return nil, err
 		}
