@@ -40,3 +40,28 @@ func (h *FigureHandler) ListByCourse(w http.ResponseWriter, r *http.Request) {
 	}
 	apierr.WriteData(w, http.StatusOK, figures)
 }
+
+// Get returns one figure with a fresh presigned image URL. The frontend
+// proxies the image through the app server, so this URL is never exposed to
+// the browser.
+func (h *FigureHandler) Get(w http.ResponseWriter, r *http.Request) {
+	figureID, err := uuid.Parse(chi.URLParam(r, "figureId"))
+	if err != nil {
+		apierr.WriteJSON(w, apierr.BadRequest("invalid figure id"))
+		return
+	}
+
+	figure, err := h.svc.GetByID(r.Context(), figureID)
+	if err != nil {
+		apierr.WriteJSON(w, mapDomainError(err))
+		return
+	}
+
+	claims := GetClaims(r)
+	if _, err := h.courses.GetByID(r.Context(), figure.CourseID, string(claims.Role), claims.UserID); err != nil {
+		apierr.WriteJSON(w, mapDomainError(err))
+		return
+	}
+
+	apierr.WriteData(w, http.StatusOK, figure)
+}
