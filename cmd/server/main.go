@@ -105,7 +105,7 @@ func main() {
 	// Services
 	userSvc := service.NewUserService(userRepo, cfg.JWT)
 	courseSvc := service.NewCourseService(courseRepo, lessonRepo, quizRepo, fileRepo, syllabusRepo, queue, cache, storage, ragClient)
-	fileSvc := service.NewFileService(fileRepo, lessonRepo, courseRepo, figureRepo, storage, ragClient)
+	fileSvc := service.NewFileService(fileRepo, lessonRepo, courseRepo, figureRepo, userRepo, queue, storage, ragClient, cfg.MinIO.MinIOBucket)
 	chatSvc := service.NewChatService(chatRepo, courseRepo, userRepo, ragClient)
 	quizSvc := service.NewQuizService(quizRepo, courseRepo, lessonRepo, queue, cache, ragClient)
 	lessonPlanSvc := service.NewLessonPlanService(

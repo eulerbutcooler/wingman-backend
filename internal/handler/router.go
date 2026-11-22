@@ -128,6 +128,7 @@ func NewRouter(
 			r.Put("/api/v1/lessons/{lessonId}", lessonH.Update)
 			r.Delete("/api/v1/lessons/{lessonId}", lessonH.Delete)
 			r.Delete("/api/v1/files/{fileId}", fileH.Delete)
+			r.Post("/api/v1/files/{fileId}/retry", fileH.Retry)
 
 			r.Post("/api/v1/quizzes/{quizId}/reset", quizH.Reset)
 			r.Get("/api/v1/courses/{courseId}/question-bank", quizH.QuestionBank)

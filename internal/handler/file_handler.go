@@ -117,3 +117,17 @@ func (h *FileHandler) Link(w http.ResponseWriter, r *http.Request) {
 	}
 	apierr.WriteData(w, http.StatusCreated, file)
 }
+
+func (h *FileHandler) Retry(w http.ResponseWriter, r *http.Request) {
+	fileID, err := uuid.Parse(chi.URLParam(r, "fileId"))
+	if err != nil {
+		apierr.WriteJSON(w, apierr.BadRequest("invalid file id"))
+		return
+	}
+	claims := GetClaims(r)
+	if err := h.svc.RetryIngest(r.Context(), fileID, claims.UserID); err != nil {
+		apierr.WriteJSON(w, mapDomainError(err))
+		return
+	}
+	apierr.WriteData(w, http.StatusAccepted, map[string]string{"status": "queued"})
+}

@@ -2,11 +2,13 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/Amanyd/backend/internal/domain"
+	natsinfra "github.com/Amanyd/backend/internal/infra/nats"
 	"github.com/Amanyd/backend/internal/port"
 	"github.com/google/uuid"
 )
@@ -18,8 +20,11 @@ type FileService struct {
 	lessons   port.LessonRepository
 	courses   port.CourseRepository
 	figures   port.FigureRepository
+	users     port.UserRepository
+	queue     port.MessageQueue
 	storage   port.ObjectStorage
 	ragClient port.RagClient
+	bucket    string
 }
 
 func NewFileService(
@@ -27,16 +32,22 @@ func NewFileService(
 	lessons port.LessonRepository,
 	courses port.CourseRepository,
 	figures port.FigureRepository,
+	users port.UserRepository,
+	queue port.MessageQueue,
 	storage port.ObjectStorage,
 	ragClient port.RagClient,
+	bucket string,
 ) *FileService {
 	return &FileService{
 		files:     files,
 		lessons:   lessons,
 		courses:   courses,
 		figures:   figures,
+		users:     users,
+		queue:     queue,
 		storage:   storage,
 		ragClient: ragClient,
+		bucket:    bucket,
 	}
 }
 
@@ -224,4 +235,56 @@ func (s *FileService) LinkFile(ctx context.Context, targetCourseID, sourceFileID
 	}
 
 	return linked, nil
+}
+
+// RetryIngest re-queues a failed file without re-uploading it. The duplicate
+// upload guard would otherwise block uploading the same document again.
+func (s *FileService) RetryIngest(ctx context.Context, fileID, instructorID uuid.UUID) error {
+	file, err := s.files.GetByID(ctx, fileID)
+	if err != nil {
+		return err
+	}
+	if file.FileType == domain.FileTypeVideo {
+		return fmt.Errorf("%w: videos are not ingested", domain.ErrBadInput)
+	}
+
+	lesson, err := s.lessons.GetByID(ctx, file.LessonID)
+	if err != nil {
+		return err
+	}
+	course, err := s.courses.GetByID(ctx, lesson.CourseID)
+	if err != nil {
+		return err
+	}
+	if course.InstructorID != instructorID {
+		return domain.ErrForbidden
+	}
+
+	instructor, err := s.users.GetByID(ctx, instructorID)
+	if err != nil {
+		return err
+	}
+
+	if err := s.files.UpdateIngestStatus(ctx, fileID, domain.IngestPending); err != nil {
+		return err
+	}
+
+	payload, err := json.Marshal(map[string]string{
+		"bucket":       s.bucket,
+		"key":          file.MinioKey,
+		"course_id":    course.ID.String(),
+		"course_name":  course.Title,
+		"file_id":      file.ID.String(),
+		"file_name":    file.FileName,
+		"teacher_id":   instructorID.String(),
+		"teacher_name": instructor.Name,
+	})
+	if err != nil {
+		return fmt.Errorf("marshal ingest retry: %w", err)
+	}
+	if err := s.queue.Publish(ctx, natsinfra.SubjectIngestRequest, payload); err != nil {
+		_ = s.files.UpdateIngestStatus(ctx, fileID, domain.IngestFailed)
+		return fmt.Errorf("publish ingest retry: %w", err)
+	}
+	return nil
 }
