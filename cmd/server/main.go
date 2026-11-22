@@ -106,7 +106,8 @@ func main() {
 	userSvc := service.NewUserService(userRepo, cfg.JWT)
 	courseSvc := service.NewCourseService(courseRepo, lessonRepo, quizRepo, fileRepo, syllabusRepo, queue, cache, storage, ragClient)
 	fileSvc := service.NewFileService(fileRepo, lessonRepo, courseRepo, figureRepo, userRepo, queue, storage, ragClient, cfg.MinIO.MinIOBucket)
-	chatSvc := service.NewChatService(chatRepo, courseRepo, userRepo, ragClient)
+	figureSvc := service.NewFigureService(figureRepo, storage)
+	chatSvc := service.NewChatService(chatRepo, courseRepo, userRepo, ragClient, figureSvc)
 	quizSvc := service.NewQuizService(quizRepo, courseRepo, lessonRepo, queue, cache, ragClient)
 	lessonPlanSvc := service.NewLessonPlanService(
 		courseRepo,
@@ -131,7 +132,6 @@ func main() {
 	go lessonPlanSvc.ResumeBacklog(context.Background())
 	analyticsSvc := service.NewAnalyticsService(analyticsRepo)
 	progressSvc := service.NewProgressService(progressRepo, lessonRepo, courseRepo)
-	figureSvc := service.NewFigureService(figureRepo, storage)
 
 	// Handlers
 	userH := handler.NewUserHandler(userSvc)

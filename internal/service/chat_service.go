@@ -16,6 +16,7 @@ type ChatService struct {
 	courses port.CourseRepository
 	users   port.UserRepository
 	rag     port.RagClient
+	figures *FigureService
 }
 
 func NewChatService(
@@ -23,8 +24,9 @@ func NewChatService(
 	courses port.CourseRepository,
 	users port.UserRepository,
 	rag port.RagClient,
+	figures *FigureService,
 ) *ChatService {
-	return &ChatService{chats: chats, courses: courses, users: users, rag: rag}
+	return &ChatService{chats: chats, courses: courses, users: users, rag: rag, figures: figures}
 }
 
 func (s *ChatService) CreateSession(ctx context.Context, userID uuid.UUID, courseID *uuid.UUID) (*domain.ChatSession, error) {
@@ -122,7 +124,56 @@ func (s *ChatService) GetHistory(ctx context.Context, sessionID, userID uuid.UUI
 	if session.UserID != userID {
 		return nil, domain.ErrForbidden
 	}
-	return s.chats.ListMessages(ctx, sessionID, 100)
+
+	messages, err := s.chats.ListMessages(ctx, sessionID, 100)
+	if err != nil {
+		return nil, err
+	}
+
+	s.refreshFigureURLs(ctx, messages)
+	return messages, nil
+}
+
+// refreshFigureURLs replaces the presigned URLs stored when the message was
+// created. Presigned S3 links expire, and the storage endpoint can change
+// between deployments, so history must not serve the cached URL forever.
+func (s *ChatService) refreshFigureURLs(ctx context.Context, messages []domain.Message) {
+	if s.figures == nil {
+		return
+	}
+
+	urls := make(map[string]string)
+	for index := range messages {
+		for citationIndex := range messages[index].Citations {
+			citation := &messages[index].Citations[citationIndex]
+			if citation.Kind != "figure" || citation.FigureID == "" {
+				continue
+			}
+
+			if url, ok := urls[citation.FigureID]; ok {
+				if url != "" {
+					citation.URL = url
+				}
+				continue
+			}
+
+			figureID, err := uuid.Parse(citation.FigureID)
+			if err != nil {
+				urls[citation.FigureID] = ""
+				continue
+			}
+			figure, err := s.figures.GetByID(ctx, figureID)
+			if err != nil || figure.URL == "" {
+				// Keep the stored URL as a fallback if the figure row or
+				// object is no longer available.
+				urls[citation.FigureID] = ""
+				continue
+			}
+
+			urls[citation.FigureID] = figure.URL
+			citation.URL = figure.URL
+		}
+	}
 }
 
 func (s *ChatService) resolveCourseIDs(ctx context.Context, session *domain.ChatSession, userID uuid.UUID) ([]uuid.UUID, error) {
