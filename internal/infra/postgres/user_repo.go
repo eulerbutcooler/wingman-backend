@@ -68,6 +68,35 @@ func (r *userRepo) GetByEnrollmentID(ctx context.Context, enrollmentID string) (
 	return toDomainUser(row), nil
 }
 
+func (r *userRepo) UpdateRank(ctx context.Context, id uuid.UUID, rank string) (*domain.User, error) {
+	var user domain.User
+	var role string
+	err := r.pool.QueryRow(ctx, `
+		UPDATE users
+		SET rank = $2, updated_at = now()
+		WHERE id = $1
+		RETURNING id, name, enrollment_id, rank, role, is_master, password_hash, created_at, updated_at
+	`, id, rank).Scan(
+		&user.ID,
+		&user.Name,
+		&user.EnrollmentID,
+		&user.Rank,
+		&role,
+		&user.IsMaster,
+		&user.PasswordHash,
+		&user.CreatedAt,
+		&user.UpdatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, domain.ErrNotFound
+		}
+		return nil, err
+	}
+	user.Role = domain.Role(role)
+	return &user, nil
+}
+
 // Converts a sqlc-generated gen.User into our domain.User
 // Lives in infra layer
 func toDomainUser(user gen.User) *domain.User {

@@ -95,6 +95,32 @@ func (s *UserService) GetProfile(ctx context.Context, userID uuid.UUID) (*domain
 	return s.users.GetByID(ctx, userID)
 }
 
+type UpdateRankResult struct {
+	User        *domain.User `json:"user"`
+	AccessToken string       `json:"access_token"`
+}
+
+func (s *UserService) UpdateRank(ctx context.Context, userID uuid.UUID, rank string) (*UpdateRankResult, error) {
+	rank = strings.TrimSpace(rank)
+	user, err := s.users.UpdateRank(ctx, userID, rank)
+	if err != nil {
+		return nil, err
+	}
+
+	accessToken, err := jwt.GenerateAccessToken(
+		user.ID.String(), string(user.Role), user.Rank,
+		s.jwtCfg.JWTAccessSecret, s.jwtCfg.JWTAccessTTL,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("generate access token: %w", err)
+	}
+
+	return &UpdateRankResult{
+		User:        user,
+		AccessToken: accessToken,
+	}, nil
+}
+
 func (s *UserService) ListUsersDirectory(ctx context.Context, requesterID uuid.UUID) (*domain.AdminUsersDirectory, error) {
 	requester, err := s.users.GetByID(ctx, requesterID)
 	if err != nil {

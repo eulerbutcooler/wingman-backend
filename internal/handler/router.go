@@ -76,6 +76,7 @@ func NewRouter(
 		r.Use(middleware.Timeout(30 * time.Second))
 
 		r.Get("/api/v1/users/me", userH.Me)
+		r.Put("/api/v1/users/me/rank", userH.UpdateRank)
 
 		r.Get("/api/v1/courses", courseH.List)
 		r.Get("/api/v1/courses/{courseId}", courseH.Get)

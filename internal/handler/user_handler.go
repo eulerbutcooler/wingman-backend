@@ -101,6 +101,30 @@ func (h *UserHandler) Me(w http.ResponseWriter, r *http.Request) {
 	apierr.WriteData(w, http.StatusOK, user)
 }
 
+type updateRankRequest struct {
+	Rank string `json:"rank" validate:"required,rank"`
+}
+
+func (h *UserHandler) UpdateRank(w http.ResponseWriter, r *http.Request) {
+	var req updateRankRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		apierr.WriteJSON(w, apierr.BadRequest("invalid json"))
+		return
+	}
+	if err := validator.ValidateStruct(req); err != nil {
+		apierr.WriteJSON(w, err)
+		return
+	}
+
+	claims := GetClaims(r)
+	result, err := h.svc.UpdateRank(r.Context(), claims.UserID, req.Rank)
+	if err != nil {
+		apierr.WriteJSON(w, mapDomainError(err))
+		return
+	}
+	apierr.WriteData(w, http.StatusOK, result)
+}
+
 func (h *UserHandler) ListDirectory(w http.ResponseWriter, r *http.Request) {
 	claims := GetClaims(r)
 	dir, err := h.svc.ListUsersDirectory(r.Context(), claims.UserID)
