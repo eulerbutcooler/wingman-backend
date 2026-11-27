@@ -150,6 +150,7 @@ func (s *QuizService) GetQuiz(
 		}
 	}
 
+	quiz.QuestionCount = len(questions)
 	return &QuizWithQuestions{Quiz: *quiz, Questions: questions}, nil
 }
 

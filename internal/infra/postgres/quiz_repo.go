@@ -101,7 +101,28 @@ func (r *quizRepo) ListQuizzesByCourse(ctx context.Context, courseID uuid.UUID) 
 func (r *quizRepo) ListQuizzesByCourseWithAttempts(ctx context.Context, courseID uuid.UUID, userID uuid.UUID) ([]domain.Quiz, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT q.id, q.course_id, q.lesson_id, q.difficulty, q.status, q.created_at, q.updated_at,
-		       (SELECT COUNT(*) FROM questions WHERE quiz_id = q.id) AS question_count,
+		       CASE
+		           WHEN q.lesson_id IS NOT NULL THEN
+		               (SELECT COUNT(*) FROM questions WHERE quiz_id = q.id)
+		           ELSE
+		               LEAST(
+		                   20,
+		                   COALESCE(
+		                       NULLIF(
+		                           (SELECT COUNT(*)
+		                            FROM questions qs
+		                            JOIN quizzes qz ON qz.id = qs.quiz_id
+		                            WHERE qz.course_id = q.course_id
+		                              AND (q.difficulty = '' OR qs.difficulty = q.difficulty)),
+		                           0
+		                       ),
+		                       (SELECT COUNT(*)
+		                        FROM questions qs
+		                        JOIN quizzes qz ON qz.id = qs.quiz_id
+		                        WHERE qz.course_id = q.course_id)
+		                   )
+		               )
+		       END AS question_count,
 		       (SELECT a.score FROM attempts a WHERE a.quiz_id = q.id AND a.user_id = $2 AND a.ended_at IS NOT NULL ORDER BY a.ended_at DESC LIMIT 1) AS last_score,
 		       EXISTS (SELECT 1 FROM attempts a WHERE a.quiz_id = q.id AND a.user_id = $2 AND a.ended_at IS NOT NULL) AS is_attempted
 		FROM quizzes q

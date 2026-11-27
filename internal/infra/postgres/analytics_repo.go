@@ -361,7 +361,10 @@ func (r *analyticsRepo) GetInstructorAnalytics(ctx context.Context, instructorID
 			COALESCE((SELECT AVG(a.score) FROM attempts a JOIN quizzes q ON q.id = a.quiz_id JOIN users u ON u.id = a.user_id WHERE q.course_id = c.id AND a.ended_at IS NOT NULL AND q.lesson_id IS NOT NULL AND u.role = 'student'), 0)::float AS lesson_quiz_avg,
 			COALESCE((SELECT AVG(a.score) FROM attempts a JOIN quizzes q ON q.id = a.quiz_id JOIN users u ON u.id = a.user_id WHERE q.course_id = c.id AND a.ended_at IS NOT NULL AND q.lesson_id IS NULL AND u.role = 'student'), 0)::float AS course_quiz_avg
 		FROM courses c
-		WHERE c.instructor_id = $1
+		WHERE (c.instructor_id = $1 OR EXISTS (
+			SELECT 1 FROM course_instructors ci
+			WHERE ci.course_id = c.id AND ci.user_id = $1
+		))
 		ORDER BY c.created_at DESC
 	`, instructorID)
 	if err == nil {
@@ -391,7 +394,10 @@ func (r *analyticsRepo) GetInstructorAnalytics(ctx context.Context, instructorID
 		JOIN quizzes q ON q.id = a.quiz_id
 		JOIN courses c ON c.id = q.course_id
 		JOIN users u ON u.id = a.user_id
-		WHERE c.instructor_id = $1 AND u.role = 'student'
+		WHERE (c.instructor_id = $1 OR EXISTS (
+			SELECT 1 FROM course_instructors ci
+			WHERE ci.course_id = c.id AND ci.user_id = $1
+		)) AND u.role = 'student'
 	`, instructorID).Scan(&res.Stats.TotalStudentsActive)
 
 	// 3. Cohort averages
@@ -404,7 +410,10 @@ func (r *analyticsRepo) GetInstructorAnalytics(ctx context.Context, instructorID
 		JOIN quizzes q ON q.id = a.quiz_id
 		JOIN courses c ON c.id = q.course_id
 		JOIN users u ON u.id = a.user_id
-		WHERE c.instructor_id = $1 AND a.ended_at IS NOT NULL AND u.role = 'student'
+		WHERE (c.instructor_id = $1 OR EXISTS (
+			SELECT 1 FROM course_instructors ci
+			WHERE ci.course_id = c.id AND ci.user_id = $1
+		)) AND a.ended_at IS NOT NULL AND u.role = 'student'
 	`, instructorID).Scan(&res.Stats.OverallAvgQuizScore, &res.Stats.CohortLessonQuizAvg, &res.Stats.CohortCourseQuizAvg)
 
 	// 4. Recent activity
@@ -416,7 +425,10 @@ func (r *analyticsRepo) GetInstructorAnalytics(ctx context.Context, instructorID
 		JOIN quizzes q ON q.id = a.quiz_id
 		JOIN courses c ON c.id = q.course_id
 		JOIN users u ON u.id = a.user_id
-		WHERE c.instructor_id = $1 AND a.ended_at IS NOT NULL AND u.role = 'student'
+		WHERE (c.instructor_id = $1 OR EXISTS (
+			SELECT 1 FROM course_instructors ci
+			WHERE ci.course_id = c.id AND ci.user_id = $1
+		)) AND a.ended_at IS NOT NULL AND u.role = 'student'
 		ORDER BY a.ended_at DESC
 		LIMIT 5
 	`, instructorID)

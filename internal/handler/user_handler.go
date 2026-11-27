@@ -100,3 +100,13 @@ func (h *UserHandler) Me(w http.ResponseWriter, r *http.Request) {
 	}
 	apierr.WriteData(w, http.StatusOK, user)
 }
+
+func (h *UserHandler) ListDirectory(w http.ResponseWriter, r *http.Request) {
+	claims := GetClaims(r)
+	dir, err := h.svc.ListUsersDirectory(r.Context(), claims.UserID)
+	if err != nil {
+		apierr.WriteJSON(w, mapDomainError(err))
+		return
+	}
+	apierr.WriteData(w, http.StatusOK, dir)
+}

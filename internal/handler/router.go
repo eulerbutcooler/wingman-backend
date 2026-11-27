@@ -135,6 +135,7 @@ func NewRouter(
 			r.Post("/api/v1/quizzes/{quizId}/reset", quizH.Reset)
 			r.Get("/api/v1/courses/{courseId}/question-bank", quizH.QuestionBank)
 
+			r.Get("/api/v1/admin/users", userH.ListDirectory)
 			r.Get("/api/v1/analytics", analytH.Overview)
 			r.Get("/api/v1/analytics/instructor", analytH.InstructorOverview)
 			r.Get("/api/v1/analytics/students/{studentId}", analytH.StudentDetail)

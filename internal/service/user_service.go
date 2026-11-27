@@ -95,6 +95,17 @@ func (s *UserService) GetProfile(ctx context.Context, userID uuid.UUID) (*domain
 	return s.users.GetByID(ctx, userID)
 }
 
+func (s *UserService) ListUsersDirectory(ctx context.Context, requesterID uuid.UUID) (*domain.AdminUsersDirectory, error) {
+	requester, err := s.users.GetByID(ctx, requesterID)
+	if err != nil {
+		return nil, err
+	}
+	if !requester.IsAdmin() {
+		return nil, domain.ErrForbidden
+	}
+	return s.users.ListDirectory(ctx)
+}
+
 func (s *UserService) generateTokenPair(user *domain.User) (*TokenPair, error) {
 	access, err := jwt.GenerateAccessToken(
 		user.ID.String(), string(user.Role), user.Rank,
